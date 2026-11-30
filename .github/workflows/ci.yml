@@ -85,12 +85,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Release
         id: changesets
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
-          version: pnpm run version
-          publish: pnpm run release
-          commit: "[ci] release"
-          title: "[ci] release"
+          version-script: pnpm run version
+          publish-script: pnpm run release
+          commit-message: "[ci] release"
+          pr-title: "[ci] release"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_TAG: ${{ github.ref_name == 'main' && 'latest' || github.ref_name }}
