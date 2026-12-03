@@ -11,6 +11,7 @@ import {
   type SourceMap,
 } from "@marko/compiler/core";
 import { getInstallStatePaths, type Lookup } from "@marko/compiler/project";
+import crypto from "crypto";
 import glob from "fast-glob";
 import fs from "fs";
 import path from "path";
@@ -38,6 +39,12 @@ import {
   type LinkAssetsDocManifest,
 } from "./manifest-generator";
 import { normalizePath, POSIX_SEP } from "./normalize-path";
+import {
+  getPatchClientRuntime,
+  getPatchServerRuntime,
+  patchImportId,
+  patchRuntimeId,
+} from "./patch-runtime";
 import { cleanUrl, hasOpaqueQuery } from "./query";
 import relativeAssetsTransform from "./relative-assets-transform";
 import { isCJSModule, resolveTag } from "./resolve";
@@ -56,6 +63,12 @@ export interface Options {
   basePathVar?: string;
   /** Select page templates by resolved filename and importing module. */
   isEntry?: (filename: string, importer: string) => boolean;
+  /**
+   * Compiles templates so a response can patch the document the browser
+   * holds. Marko Run's `patches` option sets it up.
+   * @experimental The patch protocol may change in a minor release.
+   */
+  patches?: boolean;
 }
 
 enum InternalFileKind {
@@ -81,7 +94,10 @@ interface ServerManifest {
   loadEntries?: {
     [entryId: string]: string;
   };
+  /** Server chunks that read what the browser build makes: its manifest, and a `patches` build's id. */
   chunksNeedingAssets: { file: string; sourceMapComment: string }[];
+  /** A `patches` build's server templates, by root relative id, which its id covers: a page holds their shells. */
+  patchTemplates: Map<string, string>;
   ssrAssetIds: Set<string>;
 }
 
@@ -114,6 +130,9 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   let compiler: Compiler;
   let compilerOptions: CompilerOptions;
   let standaloneCompiler: Compiler | undefined;
+  // A `patches` dev server's build id (one per session); a build's is a hash
+  // of the browser build, written into the server chunks that read it.
+  let devPatchBuild: string | undefined;
   // The html documents a linked browser build takes as its inputs, by id: one
   // per page and one per lazily loaded template, which load its browser entry.
   const htmlInputs = new Map<string, string>();
@@ -484,6 +503,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             built: new Set(),
             entries: {},
             chunksNeedingAssets: [],
+            patchTemplates: new Map(),
             ssrAssetIds: new Set(),
           };
           compiler = new Compiler({
@@ -536,12 +556,15 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         optimizers.clear();
         printedWarnings.clear();
         loadAssetIds.clear();
+        devPatchBuild = isBuild ? undefined : Date.now().toString(36);
         compilerOptions = {
           root,
           translator: opts.translator,
           optimize,
           runtimeId,
           sourceMaps: true,
+          // Only a compiler with patch support has the option.
+          ...(opts.patches && { patches: true }),
           taglibs: [
             [
               taglibId,
@@ -818,6 +841,11 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
       options(inputOptions) {
         if (!isBuild) return;
         if (!serverManifest) {
+          if (opts.patches && this.environment.config.consumer === "server") {
+            this.error(
+              "The `patches` option needs the server and browser built together. The build id is a hash of the browser build, so servers built alone would all get the same id and accept each other's pages. Use `vite build --app` or `builder.buildApp()`.",
+            );
+          }
           compiler = standaloneCompiler ??= new Compiler(compilerOptions);
           return;
         }
@@ -929,6 +957,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           case linkAssetsRuntimeId:
           case noClientAssetsRuntimeId:
             return importee;
+          case patchImportId:
+            if (!opts.patches) {
+              this.error(
+                `"${patchImportId}" serves the \`patches\` option, which this build does not enable.`,
+              );
+            }
+            return patchRuntimeId;
         }
 
         if (htmlInputs.has(importee)) {
@@ -1087,6 +1122,20 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               return linkAssetsRuntimeCode;
             case noClientAssetsRuntimeId:
               return "NO_CLIENT_ASSETS";
+            case patchRuntimeId: {
+              const client = this.environment.config.consumer === "client";
+              const [runtime] = compiler.getRuntimeEntryFiles(
+                client ? "dom" : "html",
+              );
+              // A patch build's main runtime entry is its `patch` entry.
+              if (!runtime.endsWith("/patch")) {
+                this.error(
+                  "The `patches` option needs a Marko runtime with patch support, but the installed version has no `patch` entry. Install a Marko 6 release with patch support.",
+                );
+              }
+              if (client) return getPatchClientRuntime(runtime);
+              return getPatchServerRuntime(runtime, devPatchBuild);
+            }
           }
 
           const info = getMarkoFileInfo(id);
@@ -1145,6 +1194,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           );
 
           let { code } = compiled;
+
+          if (opts.patches && isSSR) {
+            serverManifest?.patchTemplates.set(
+              normalizePath(path.relative(root, id)),
+              code,
+            );
+          }
 
           if (isLinkedClient(this.environment)) {
             // Only explicit side-effect imports cross the template boundary.
@@ -1338,7 +1394,10 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             const chunk = bundle[fileName];
 
             if (chunk.type === "chunk") {
-              if (chunk.moduleIds.includes(linkAssetsRuntimeId)) {
+              if (
+                chunk.moduleIds.includes(linkAssetsRuntimeId) ||
+                chunk.moduleIds.includes(patchRuntimeId)
+              ) {
                 // Wrangler looks for the source map at the end of the Worker.
                 let sourceMapComment = "";
                 if (outputOptions.sourcemap === true) {
@@ -1444,9 +1503,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             }
           }
 
-          const manifestStr = `\n;var __MARKO_MANIFEST__=${JSON.stringify(
+          let manifestStr = `\n;var __MARKO_MANIFEST__=${JSON.stringify(
             clientManifest,
           )};`;
+          if (opts.patches) {
+            // A function hoists, so the chunk can call it as it loads.
+            manifestStr += `function __MARKO_PATCH_BUILD__(){return"${getPatchBuild(serverManifest.patchTemplates, bundle)}"}`;
+          }
           for (const {
             file,
             sourceMapComment,
@@ -1540,6 +1603,29 @@ function collectCssFiles(bundle: vite.Rolldown.OutputBundle, fileName: string) {
   };
   visit(fileName);
   return css;
+}
+
+/**
+ * A `patches` build's id: a hash of what its pages run (every output file but
+ * maps) and the server templates whose shells they hold, so equal builds
+ * share it.
+ */
+function getPatchBuild(
+  templates: Map<string, string>,
+  bundle: vite.Rolldown.OutputBundle,
+) {
+  const hash = crypto.createHash("sha256");
+  for (const id of [...templates.keys()].sort()) {
+    hash.update(id + "\0" + templates.get(id) + "\0");
+  }
+  for (const fileName in bundle) {
+    const file = bundle[fileName];
+    if (!fileName.endsWith(".map")) {
+      hash.update(fileName + "\0");
+      hash.update(file.type === "chunk" ? file.code : file.source);
+    }
+  }
+  return hash.digest("base64url").slice(0, 8);
 }
 
 function toLoadHTMLChunkId(relativeFileName: string) {
