@@ -1,0 +1,19 @@
+client import { patch } from "@marko/vite/patch";
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Patches</title>
+</head>
+<body>
+  <div#app>
+    <h1>${input.page}</h1>
+    <let/clicks=0>
+    <button#clickable onClick() { clicks++ }>Clicks: ${clicks}</button>
+  </div>
+  <script>
+    // A navigation's patch request headers, and the apply for its response.
+    window.requestPatch = (signal) => patch($global, signal);
+  </script>
+</body>
+</html>
