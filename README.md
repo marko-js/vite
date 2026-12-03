@@ -139,6 +139,10 @@ marko({ runtimeId: "MY_MARKO_RUNTIME_ID" });
 
 Set this to `false` to opt out of [linked mode](#linked-mode). When this is false, the plugin will only handle resolving and transforming `.marko` files.
 
+### options.patches
+
+Experimental, and used through [Marko Run](https://github.com/marko-js/run)'s own `patches` option, which turns it on. It compiles templates for Marko's persisted pages, so a navigation can patch the page the browser holds instead of loading a new document. It needs a Marko release with patch support and [linked mode](#linked-mode).
+
 ### options.basePathVar
 
 Set this to variable/identifier which all asset base paths should be prefixed with. All asset paths used by Vite will either be relative (if possible) or prefixed with this identifier. The identifier must be defined as a string before any other server code executes.

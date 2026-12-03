@@ -29,6 +29,13 @@ import {
   type LinkAssetsDocManifest,
 } from "./manifest-generator";
 import { normalizePath, POSIX_SEP, WINDOWS_SEP } from "./normalize-path";
+import {
+  getPatchClientRuntime,
+  getPatchServerRuntime,
+  patchBuildPlaceholder,
+  patchImportId,
+  patchRuntimeId,
+} from "./patch-runtime";
 import { cleanUrl, hasOpaqueQuery } from "./query";
 import { ReadOncePersistedStore } from "./read-once-persisted-store";
 import relativeAssetsTransform from "./relative-assets-transform";
@@ -65,6 +72,12 @@ export interface Options {
   babelConfig?: compiler.Config["babelConfig"];
   // Filter marko files used as entries
   isEntry?: (importee: string, importer: string) => boolean;
+  /**
+   * Compiles templates so a response can patch the document the browser
+   * holds. Marko Run's `patches` option sets it up.
+   * @experimental The patch protocol may change in a minor release.
+   */
+  patches?: boolean;
 }
 
 enum InternalFileKind {
@@ -88,7 +101,10 @@ interface ServerManifest {
   loadEntries?: {
     [entryId: string]: string;
   };
+  /** Server chunks that read what the browser build makes: its manifest, and a `patches` build's id. */
   chunksNeedingAssets: string[];
+  /** A hash of the server's compiled templates, which the id also covers: a page holds their shells. */
+  patchTemplates?: string;
   ssrAssetIds: string[];
 }
 
@@ -167,6 +183,11 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   let serverEntryConfig: compiler.Config;
   let serverEntryLinkConfig: compiler.Config;
   let useLinkAssets = false;
+  // A `patches` dev server's build id (one per session); a build's is a hash
+  // of the browser build, written into the server chunks that read it.
+  let devPatchBuild: string | undefined;
+  // A `patches` server build's compiled templates, by root relative id.
+  const patchTemplates = new Map<string, string>();
   let virtualFileCacheDirPromise: Promise<unknown> | undefined;
 
   const resolveVirtualDependency: compiler.Config["resolveVirtualDependency"] =
@@ -379,6 +400,17 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           (baseConfig as any).markoViteLinked = linked;
         }
 
+        // Typed once `@marko/compiler` declares the option, like the linked flag.
+        if (opts.patches) {
+          if (opts.linked === false) {
+            throw new Error(
+              "The `patches` option needs linked mode, which `linked: false` turns off. A patch build's id is a hash of its browser build, which only a linked build sees, so unlinked builds would all share one id and accept each other's pages. Remove `linked: false`.",
+            );
+          }
+          (baseConfig as any).patches = true;
+          if (!isBuild) devPatchBuild = Date.now().toString(36);
+        }
+
         useLinkAssets = linked && supportsLinkAssets(opts.translator);
 
         if (useLinkAssets) {
@@ -457,6 +489,17 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         };
 
         compiler.configure(baseConfig);
+        // A patch build's main runtime entry is its `patch` entry.
+        if (
+          opts.patches &&
+          !compiler
+            .getRuntimeEntryFiles("html", opts.translator)[0]
+            ?.endsWith("/patch")
+        ) {
+          throw new Error(
+            "The `patches` option needs a Marko runtime with patch support, and the installed one has no `html/patch` entry: pages would compile without patches and `@marko/vite/patch` would have nothing to serve. Install a Marko 6 release with `patches` support.",
+          );
+        }
         devEntryFile = path.join(root, "index.html");
         devEntryFilePosix = normalizePath(devEntryFile);
         renderAssetsRuntimeCode = getRenderAssetsRuntime({
@@ -877,6 +920,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               chunksNeedingAssets: [],
               ssrAssetIds: [],
             };
+            patchTemplates.clear();
           } else {
             if (!isBuildApp && !serverManifest) {
               serverManifest = await store.read().catch(noop);
@@ -944,7 +988,15 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           case renderAssetsRuntimeId:
           case linkAssetsRuntimeId:
           case noClientAssetsRuntimeId:
+          case patchRuntimeId:
             return importee;
+          case patchImportId:
+            if (!opts.patches) {
+              this.error(
+                `"${patchImportId}" serves the \`patches\` option, which this build does not enable.`,
+              );
+            }
+            return patchRuntimeId;
         }
 
         if (virtualFiles.has(importee)) {
@@ -1061,6 +1113,16 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             return linkAssetsRuntimeCode;
           case noClientAssetsRuntimeId:
             return "NO_CLIENT_ASSETS";
+          case patchRuntimeId: {
+            const client = this.environment.config.consumer === "client";
+            const [runtime] = compiler.getRuntimeEntryFiles(
+              client ? "dom" : "html",
+              opts.translator,
+            );
+            return client
+              ? getPatchClientRuntime(runtime)
+              : getPatchServerRuntime(runtime, devPatchBuild);
+          }
         }
 
         const info = getMarkoFileInfo(id);
@@ -1259,6 +1321,10 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         const { meta } = compiled;
         let { code } = compiled;
 
+        if (opts.patches && isBuild && isSSR) {
+          patchTemplates.set(normalizePath(path.relative(root, id)), code);
+        }
+
         if (linked && isBuild && !isSSR && compiled.ast) {
           // Record every bare `import "x"` the template compiles to so the
           // treeshake hook keeps it (externals are left for vite to handle).
@@ -1426,13 +1492,22 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               if (
                 chunk.moduleIds.includes(
                   useLinkAssets ? linkAssetsRuntimeId : renderAssetsRuntimeId,
-                )
+                ) ||
+                chunk.moduleIds.includes(patchRuntimeId)
               ) {
                 serverManifest.chunksNeedingAssets.push(
                   path.resolve(dir, fileName),
                 );
               }
             }
+          }
+
+          if (patchTemplates.size) {
+            const hash = crypto.createHash("sha256");
+            for (const id of [...patchTemplates.keys()].sort()) {
+              hash.update(id + "\0" + patchTemplates.get(id) + "\0");
+            }
+            serverManifest.patchTemplates = hash.digest("base64url");
           }
 
           if (serverManifest.loadEntries) {
@@ -1469,6 +1544,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           }
         } else {
           const clientManifest: ClientManifest = {};
+          let appended = "";
 
           if (
             isEmpty(serverManifest.entries) &&
@@ -1551,12 +1627,39 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               }
             }
 
-            const manifestStr = `\n;var __MARKO_MANIFEST__=${JSON.stringify(
+            appended = `\n;var __MARKO_MANIFEST__=${JSON.stringify(
               clientManifest,
             )};\n`;
+          }
 
-            for (const fileName of serverManifest.chunksNeedingAssets) {
-              await fs.promises.appendFile(fileName, manifestStr);
+          let build: string | undefined;
+          if (opts.patches) {
+            // The build's id is a hash of what its pages run (every output
+            // file but maps, by name) and the server templates whose shells
+            // they hold, so equal builds share it.
+            const hash = crypto.createHash("sha256");
+            hash.update(serverManifest.patchTemplates || "");
+            for (const fileName of Object.keys(bundle).sort()) {
+              const file = bundle[fileName];
+              if (!fileName.endsWith(".map")) {
+                hash.update(fileName + "\0");
+                hash.update(file.type === "chunk" ? file.code : file.source);
+              }
+            }
+            build = hash.digest("base64url").slice(0, 8);
+          }
+
+          for (const fileName of serverManifest.chunksNeedingAssets) {
+            if (build) {
+              // The id replaces its same-length placeholder in place, so the
+              // chunk's source map holds.
+              const code = await fs.promises.readFile(fileName, "utf8");
+              await fs.promises.writeFile(
+                fileName,
+                code.replace(patchBuildPlaceholder, build) + appended,
+              );
+            } else if (appended) {
+              await fs.promises.appendFile(fileName, appended);
             }
           }
         }
@@ -1761,11 +1864,12 @@ function isEmpty(obj: unknown) {
 function getKnownTemplates(cwd: string) {
   let knownTemplates = optimizeKnownTemplatesForRoot.get(cwd);
   if (!knownTemplates) {
+    // A template's id is its place in the list, so the order must not depend
+    // on how the file system lists a directory.
     optimizeKnownTemplatesForRoot.set(
       cwd,
-      (knownTemplates = glob.globSync(
-        ["**/*.marko", "**/node_modules/.marko/**/*.marko"],
-        {
+      (knownTemplates = glob
+        .globSync(["**/*.marko", "**/node_modules/.marko/**/*.marko"], {
           cwd,
           absolute: true,
           // The node_modules pattern forces the walk into package trees, and
@@ -1782,8 +1886,8 @@ function getKnownTemplates(cwd: string) {
             "**/*stories*/**",
             "**/*test*/**",
           ],
-        },
-      )),
+        })
+        .sort()),
     );
   }
   return knownTemplates;
