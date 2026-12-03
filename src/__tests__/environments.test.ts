@@ -83,6 +83,7 @@ describe("Vite environments", () => {
       for (const name of servers) {
         const server = output(name);
         assert.match(server, /var __MARKO_MANIFEST__=/);
+        assert.doesNotMatch(server, /__MARKO_PATCH_BUILD__/);
         assert.match(server, /\/\/# sourceMappingURL=.+\.map\s*$/);
         assert.ok(client.includes(name + "-effect"));
       }

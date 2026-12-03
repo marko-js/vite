@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import marko from "..";
+import marko, { type Options } from "..";
 
 describe("linked app builds", () => {
   it("keeps template side effects when Vite reloads the config per environment", async () => {
@@ -164,6 +164,91 @@ import { name } from "./shared.js"
       }
     });
   }
+
+  it("explains what a `patches` build needs", async () => {
+    const { build, createBuilder } = await import("vite");
+    const root = fileURLToPath(
+      new URL("./fixtures/isomorphic-patches-basic/", import.meta.url),
+    );
+    const buildAlone = (options: Options, ssr: boolean, input: string) =>
+      build({
+        root,
+        configFile: false,
+        logLevel: "silent",
+        plugins: [marko(options)],
+        build: { ssr, write: false, rolldownOptions: { input } },
+      });
+    await assert.rejects(
+      buildAlone({}, true, "src/index.js"),
+      /which this build does not enable/,
+    );
+    await assert.rejects(
+      buildAlone({ patches: true }, true, "src/template.marko"),
+      /needs the server and browser built together/,
+    );
+    // Storybook builds an app's config for the browser alone.
+    await buildAlone({ patches: true }, false, "src/template.marko");
+    const builder = await createBuilder({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        marko({ patches: true, translator: path.join(root, "translator.js") }),
+      ],
+      environments: { ssr: { input: "src/index.js" } },
+    });
+    await assert.rejects(
+      builder.buildApp(),
+      /needs a Marko runtime with patch support/,
+    );
+  });
+
+  it("names a `patches` build by its server templates and browser files", async () => {
+    const { createBuilder } = await import("vite");
+    const root = fs.mkdtempSync(
+      fileURLToPath(new URL("./patches-", import.meta.url)),
+    );
+    try {
+      const write = (file: string, source: string) =>
+        fs.writeFileSync(path.join(root, file), source);
+      const page = (title: string) =>
+        `client import "./client.js"\n<let/n=0/>\n<h1>${title}</h1>`;
+      write(
+        "server.js",
+        'export * from "@marko/vite/patch"; export { default } from "./page.marko";',
+      );
+      write("page.marko", page("One"));
+      write("client.js", 'console.log("one");');
+      let builds = 0;
+      const buildId = async () => {
+        const builder = await createBuilder({
+          root,
+          configFile: false,
+          logLevel: "silent",
+          plugins: [marko({ patches: true })],
+          environments: {
+            ssr: { input: "server.js", build: { outDir: "dist/server" } },
+            client: { build: { outDir: "dist/client" } },
+          },
+        });
+        await builder.buildApp();
+        const server = pathToFileURL(path.join(root, "dist/server/server.js"));
+        const { default: page } = await import(`${server}?${++builds}`);
+        // A patch's first line names its build.
+        return (await page.patch({})).split("\n")[0];
+      };
+      const first = await buildId();
+      assert.match(first, /^[\w-]{8}$/);
+      assert.equal(await buildId(), first);
+      write("client.js", 'console.log("two");');
+      const second = await buildId();
+      assert.notEqual(second, first);
+      write("page.marko", page("Two"));
+      assert.notEqual(await buildId(), second);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 function clientCode(root: string) {

@@ -137,6 +137,10 @@ By default, Marko treats a template imported from server JavaScript as a page. U
 marko({ isEntry: (filename) => filename.endsWith(".page.marko") });
 ```
 
+### options.patches
+
+Compiles templates for Marko's persisted pages so navigation can patch the page in the browser instead of loading a new document. This option is experimental and used through [Marko Run](https://github.com/marko-js/run)'s own `patches` option, which turns it on. It needs a Marko release with patch support and a build that [links server pages to browser assets](#linking-server-pages-to-browser-assets).
+
 ### options.basePathVar
 
 Set this to the name of a global variable that holds the public URL of the assets directory, including its trailing slash. For a site under `/shop/` using Vite’s default `assetsDir`, use `/shop/assets/`.

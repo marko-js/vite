@@ -40,14 +40,14 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.15.0(supports-color@8.1.1))
       '@marko/compiler':
-        specifier: ^5.46.0
-        version: 5.46.0
+        specifier: ^5.49.0
+        version: 5.49.0
       '@marko/fixture-snapshots':
         specifier: ^2.2.1
-        version: 2.2.1(@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.0))(marko@5.44.0)
+        version: 2.2.1(@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.5))(marko@5.44.5)
       '@marko/testing-library':
         specifier: ^7.0.0
-        version: 7.0.0(jsdom@31.0.1)(marko@5.44.0)
+        version: 7.0.0(jsdom@31.0.1)(marko@5.44.5)
       '@types/babel__core':
         specifier: ^7.20.5
         version: 7.20.5
@@ -100,8 +100,8 @@ importers:
         specifier: ^17.6.0
         version: 17.6.0
       marko:
-        specifier: ^5.44.0
-        version: 5.44.0
+        specifier: ^5.44.5
+        version: 5.44.5
       mocha:
         specifier: ^12.0.3
         version: 12.0.3
@@ -578,8 +578,8 @@ packages:
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
 
-  '@marko/compiler@5.46.0':
-    resolution: {integrity: sha512-xGLFec9QghW1qbkW4AHly62UHY6dahulAvMlgN32JFHjflyB5K538B4WTKKtMJcN3v7bw/H4k7D0ocOkxhiHjw==}
+  '@marko/compiler@5.49.0':
+    resolution: {integrity: sha512-4KcRpFJx0yVEIpJRDx2G6lwCF1o2k1lEhXlP+kQnIMEzzP1qhB+gj0iJxERpkN90lhxm7rlz28U9HL+TqISqqw==}
     engines: {node: '>=22.12.0'}
 
   '@marko/fixture-snapshots@2.2.1':
@@ -588,8 +588,8 @@ packages:
       '@marko/testing-library': 2 - 6
       marko: 3 - 5
 
-  '@marko/runtime-tags@6.6.0':
-    resolution: {integrity: sha512-zXxPJGqg6mFy1qqF490KAnOOcfIC4g5oDWDG5JKkGclYcgoyHxe9h01Fx74NUU/gHNolg1P42o3EVDy/YkZpMQ==}
+  '@marko/runtime-tags@6.7.0':
+    resolution: {integrity: sha512-uvOJ9mEfJ4JHEbWOy3K2sho9p3Rga2sycEMqgPsbwmm9tKHK3SsAIZxX0Y0PmNhFjJ1pMEwFc79nawf3sPwsuQ==}
     engines: {node: '>=22.12.0'}
 
   '@marko/testing-library@7.0.0':
@@ -1899,8 +1899,8 @@ packages:
     resolution: {integrity: sha512-IfpFq6UM39dUNiphpA6uDezNx/AvWyhwfICWPR3t1VspkgkMZrL+Rk1RbN1bx+aeNYwOrqGJgEgV3yotk+ZUVw==}
     engines: {node: '>=18'}
 
-  marko@5.44.0:
-    resolution: {integrity: sha512-6Jxep/BxbLZOusZQKMq+HmTwBzVKPTL1+itUz6B7PBH8n/gGDZh4KCjkdijzZ0cELjfKQbdDoe7+vl+NkMLS0A==}
+  marko@5.44.5:
+    resolution: {integrity: sha512-Alul8qAfpryQB3v2tHypZNBwvU/ZPYsMTEO7JJEEsiX80JZtg6vKVfoF9OSWwHX3u+x6gve1RZFGc7igfzvWbQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -3045,7 +3045,7 @@ snapshots:
       tinyglobby: 0.2.17
       yaml: 2.9.1
 
-  '@marko/compiler@5.46.0':
+  '@marko/compiler@5.49.0':
     dependencies:
       htmljs-parser: 5.22.2
       jsesc: 3.1.0
@@ -3054,26 +3054,26 @@ snapshots:
       resolve-sync: 1.3.0
       resolve.exports: 2.0.4
 
-  '@marko/fixture-snapshots@2.2.1(@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.0))(marko@5.44.0)':
+  '@marko/fixture-snapshots@2.2.1(@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.5))(marko@5.44.5)':
     dependencies:
-      '@marko/testing-library': 7.0.0(jsdom@31.0.1)(marko@5.44.0)
+      '@marko/testing-library': 7.0.0(jsdom@31.0.1)(marko@5.44.5)
       fast-glob: 3.3.3
       jest-file-snapshot: 0.3.8
-      marko: 5.44.0
+      marko: 5.44.5
       pretty-format: 27.5.1
       tslib: 1.14.1
 
-  '@marko/runtime-tags@6.6.0':
+  '@marko/runtime-tags@6.7.0':
     dependencies:
-      '@marko/compiler': 5.46.0
+      '@marko/compiler': 5.49.0
       csstype: 3.2.4
       fastest-levenshtein: 1.0.16
       magic-string: 1.5.2
 
-  '@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.0)':
+  '@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.5)':
     dependencies:
       '@testing-library/dom': 10.4.2
-      marko: 5.44.0
+      marko: 5.44.5
     optionalDependencies:
       jsdom: 31.0.1
 
@@ -4272,10 +4272,10 @@ snapshots:
   make-dir@5.1.0:
     optional: true
 
-  marko@5.44.0:
+  marko@5.44.5:
     dependencies:
-      '@marko/compiler': 5.46.0
-      '@marko/runtime-tags': 6.6.0
+      '@marko/compiler': 5.49.0
+      '@marko/runtime-tags': 6.7.0
       app-module-path: 2.2.0
       argly: 1.2.0
       browser-refresh-client: 1.1.4
