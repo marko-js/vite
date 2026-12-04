@@ -1,9 +1,10 @@
 export const patchImportId = "@marko/vite/patch";
 export const patchRuntimeId = "\0marko-patch.mjs";
 
-// The browser's `patch`, from the runtime the templates compile against.
+// The browser's `patch`, and the act a router installs around routed handlers
+// (`routeActs`), from the runtime the templates compile against.
 export function getPatchClientRuntime(runtime: string): string {
-  return `export { patch } from ${JSON.stringify(runtime)};\n`;
+  return `export { patch, routeActs } from ${JSON.stringify(runtime)};\n`;
 }
 
 // The server's request check and response headers, named with the build's id.
