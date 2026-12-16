@@ -39,7 +39,10 @@ import {
 } from "./render-assets-runtime";
 import renderAssetsTransform from "./render-assets-transform";
 import { isCJSModule } from "./resolve";
-import rolldownPlugin from "./rolldown-plugin";
+import createOptimizer, {
+  type VirtualFile,
+  virtualPrefix,
+} from "./rolldown-plugin";
 import { clearScanCache } from "./scan";
 import getServerEntryTemplate from "./server-entry-template";
 
@@ -93,24 +96,7 @@ interface ServerManifest {
   ssrAssetIds: string[];
 }
 
-interface VirtualFile {
-  code: string;
-  map?: any;
-}
-
-type DeferredPromise<T> = Promise<T> & {
-  resolve: (value: T) => void;
-  reject: (error: Error) => void;
-};
-
 const TEMPLATE_ID_HASH_OPTS = { outputLength: 3 };
-const virtualFiles = new Map<
-  string,
-  VirtualFile | DeferredPromise<VirtualFile>
->();
-const virtualFilesForTemplate = new Map<string, Set<string>>();
-const virtualFilesResetForTemplate = new Map<string, number>();
-const ssrTransformCache = new Map<string, string>();
 const importTagReg = /^<([^>]+)>$/;
 const quotedTagReg = /["'`]<[^>\s"'`]+>["'`]/;
 // Styles Vite's `assetsInclude` skips (it handles css/preprocessors itself),
@@ -119,6 +105,7 @@ const quotedTagReg = /["'`]<[^>\s"'`]+>["'`]/;
 // one is what emits its stylesheet.
 const styleImportReg =
   /\.(?:css(?:\.[cm]?[jt]s)?|less|s[ac]ss|styl(?:us)?|pcss|postcss)(?:\?|$)/i;
+const cssModuleReg = /\.module\.[^.]+(?:\?|$)/;
 const optionalWatchFileReg =
   /[\\/](?:([^\\/]+)\.)?(?:marko-tag.json|(?:style|component|component-browser)\.\w+)$/;
 // Files that, when changed, can change which tags a template finds.
@@ -136,9 +123,8 @@ const clientEntryExt = ".client-entry.marko";
 const serverEntryExt = ".server-entry.marko";
 const loadEntryExt = ".load-entry.marko";
 const virtualFileInfix = "-virtual";
-const virtualFileReg = /^(.*\.marko)-virtual((?:\.[^\\/?]+)+)$/;
+const virtualFileReg = /^(.*\.marko)-virtual(\.[^\\/?]+(?:\?.*)?)$/;
 const resolveOpts = { skipSelf: true };
-const cache = new Map<unknown, unknown>();
 const babelConfig = {
   babelrc: false,
   configFile: false,
@@ -167,52 +153,57 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   let serverConfig: compiler.Config;
   let serverCJSConfig: compiler.Config;
   let serverEntryConfig: compiler.Config;
-  let serverEntryLinkConfig: compiler.Config;
   let useLinkAssets = false;
-  let virtualFileCacheDirPromise: Promise<unknown> | undefined;
 
-  const resolveVirtualDependency: compiler.Config["resolveVirtualDependency"] =
-    (from, dep) => {
-      const { virtualPath } = dep;
+  const virtualFiles = new Map<string, VirtualFile | undefined>();
+  const optimizers = new Map<string, ReturnType<typeof createOptimizer>>();
+  const virtualFilesForTemplate = new Map<string, Set<string>>();
+  const virtualFilesResetForTemplate = new Map<string, number>();
+  const ssrTransformCache = new Map<string, string>();
+
+  function finishWarmup() {
+    const client = optimizers.get("client");
+    if (client) client.warmup = undefined;
+  }
+
+  function registerVirtualFile(id: string, file: VirtualFile, source: string) {
+    virtualFiles.set(id, file);
+    if (devServer) {
+      let ids = virtualFilesForTemplate.get(source);
+      if (!ids) virtualFilesForTemplate.set(source, (ids = new Set()));
+      ids.add(id);
+    }
+  }
+
+  function createVirtualResolver(
+    register: (id: string, file: VirtualFile, source: string) => void,
+  ): compiler.Config["resolveVirtualDependency"] {
+    return (from, dep) => {
       const normalizedFrom = normalizePath(from);
-      const nativeFrom = path.join(from);
-      const resolvedVirtualPath = path.join(nativeFrom, "..", virtualPath);
-      const virtualBaseName = path.basename(resolvedVirtualPath);
-      const markoBaseName = /^.*?\.marko(?=\.)/.exec(virtualBaseName)?.[0];
-      const virtualFileName = markoBaseName
-        ? path.join(
-            resolvedVirtualPath,
-            "..",
-            markoBaseName +
-              virtualFileInfix +
-              virtualBaseName.slice(markoBaseName.length),
-          )
-        : `${nativeFrom}${virtualFileInfix}.${virtualBaseName.replace(/[^a-z0-9_.-]+/gi, "_")}`;
-      const id = normalizePath(virtualFileName);
-      const virtualFile = {
-        code: dep.code,
-        map: stripSourceRoot(dep.map),
-      };
+      const resolved = normalizePath(path.join(from, "..", dep.virtualPath));
+      // A generated JS module can sit beside a child template. Preserve
+      // that directory for its sibling imports and avoid real file names.
+      const match = /^(.*\.marko)(\.[^/]+)$/.exec(resolved);
+      const id = match
+        ? `${match[1]}${virtualFileInfix}${match[2]}`
+        : `${normalizedFrom}${virtualFileInfix}.${path.posix.basename(resolved).replace(/[^a-z0-9_.-]+/gi, "_")}`;
 
-      if (devServer) {
-        const prev = virtualFiles.get(id);
-        if (isDeferredPromise(prev)) {
-          prev.resolve(virtualFile);
-        }
+      register(
+        id,
+        { code: dep.code, map: stripSourceRoot(dep.map) },
+        normalizedFrom,
+      );
 
-        let files = virtualFilesForTemplate.get(normalizedFrom);
-        if (!files) {
-          virtualFilesForTemplate.set(normalizedFrom, (files = new Set()));
-        }
-        files.add(id);
-      }
-
-      virtualFiles.set(id, virtualFile);
-      return relativeImportPath(nativeFrom, virtualFileName);
+      // During development Marko can hoist a child's CSS into a hydration
+      // entry and rewrite its relative path to an optimized package import.
+      // Keep builds relative so library external rules see a local file.
+      return isBuild
+        ? relativeImportPath(path.normalize(from), path.normalize(id))
+        : virtualPrefix + id;
     };
+  }
 
   let root: string;
-  let cacheDir: string | undefined;
   let rootResolveFile: string;
 
   // Warning diagnostics print once per file+source version (the html and dom
@@ -232,6 +223,8 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   ) {
     let result: compiler.CompileResult;
     try {
+      // A later read from disk must not overwrite Vite's transformed source.
+      finishWarmup();
       result = await compiler.compile(source, filename, config);
     } catch (err) {
       if (devServer?.config.server.hmr === false && id === filename) {
@@ -280,6 +273,10 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   const pageAssetIds = new Map<string, string>();
   const loadAssetIds = new Map<string, string>();
   const cachedSources = new Map<string, string>();
+  // Template filename → environment name → importing Marko module URL.
+  // Styles used only by the prebundle have no live importer to recompile.
+  const liveImporters = new Map<string, Map<string, string>>();
+  const prebundledCssModules = new Map<string, string>();
   const watchers = new WeakSet<vite.FSWatcher>();
   // A failed compile has no dependency metadata yet.
   const transformWatchFiles = new Map<string, string[] | null>();
@@ -297,6 +294,51 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   // Vite asset.
   const isSideEffectFile = (file: string) =>
     isMarkoFile(file) || styleImportReg.test(file) || viteAssetsInclude(file);
+
+  async function getOptimizedFile(name: string, id: string) {
+    const file = (await optimizers.get(name)?.getFiles())?.get(id);
+    // A server runner can request the client bundle's stylesheet by URL.
+    if (file || name === "client") return file;
+    return (await optimizers.get("client")?.getFiles())?.get(id);
+  }
+
+  function addHTMLEntry(file: string, entry = file) {
+    const id = file + htmlExt;
+    virtualFiles.set(id, { code: generateInputDoc(entry) });
+    return id;
+  }
+
+  // A hydration entry may be the only module importing a child's styles.
+  function trackLiveImporter(
+    dev: vite.DevEnvironment,
+    source: string,
+    importer: string,
+  ) {
+    const { name, moduleGraph } = dev;
+    let live = liveImporters.get(source);
+    if (!live) liveImporters.set(source, (live = new Map()));
+    if (live.has(name)) return;
+
+    live.set(name, moduleGraph.getModuleById(importer)?.url ?? importer);
+    // Supersede any in-flight prebundle transform and let Vite
+    // give the live import a fresh URL in the browser, too.
+    let changed = false;
+    for (const id of virtualFilesForTemplate.get(source) || []) {
+      if (name === "client") {
+        const previous = prebundledCssModules.get(id);
+        changed ||=
+          previous !== undefined && previous !== virtualFiles.get(id)?.code;
+        prebundledCssModules.delete(id);
+      }
+      for (const mod of moduleGraph.getModulesByFile(id) || []) {
+        moduleGraph.invalidateModule(mod);
+        mod.lastHMRTimestamp = mod.lastInvalidationTimestamp;
+      }
+    }
+    // Existing consumers need the new class names. A module
+    // update cannot reach imports still being transformed.
+    if (changed) dev.hot.send({ type: "full-reload" });
+  }
 
   function watch(server: vite.ViteDevServer) {
     const { watcher } = server;
@@ -316,6 +358,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
 
       if (type === "unlink") {
         entryIds.delete(fileName);
+        liveImporters.delete(fileName);
         transformWatchFiles.delete(fileName);
         transformAnalyzedTags.delete(fileName);
         virtualFilesForTemplate.delete(fileName);
@@ -360,6 +403,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   function clearTagLookup() {
     compiler.taglib.clearCaches();
     baseConfig.cache!.clear();
+    for (const optimizer of optimizers.values()) optimizer.config.cache.clear();
     clearScanCache();
   }
 
@@ -439,6 +483,9 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         let optimize = env.mode === "production";
         isTest = env.mode === "test";
         isBuild = env.command === "build";
+        // A previous server's scan can still be reading files during restart.
+        finishWarmup();
+        optimizers.clear();
         hasBuildApp = !!config.builder?.buildApp;
 
         if (isTest) {
@@ -473,13 +520,17 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         root = normalizePath(config.root || process.cwd());
         rootResolveFile = path.join(root, "_.js");
         baseConfig = {
-          cache,
+          // Marko registers styles during analysis. Keep the analysis cache
+          // with the virtual files it populated, across outputs of this config.
+          cache: new Map(),
+          // Class API analysis makes load imports eager in hot mode.
+          hot: !isBuild && !isTest,
           optimize,
           runtimeId,
           babelConfig,
           sourceMaps: true,
           writeVersionComment: false,
-          resolveVirtualDependency,
+          resolveVirtualDependency: createVirtualResolver(registerVirtualFile),
           optimizeKnownTemplates: optimize
             ? getKnownTemplates(root)
             : undefined,
@@ -534,15 +585,8 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           // (see below).
           ast: isBuild && linked,
         };
-        clientEntryConfig = {
-          ...baseConfig,
-          output: "hydrate",
-          // `sourceMaps` stays on so extracted `<style>` maps survive; the
-          // compiler skips the entry wrapper's own (meaningless) map.
-          // Also keep the AST here so the page entry's own side effect imports
-          // (eg the assets a server only page links in) are captured too.
-          ast: isBuild && linked,
-        };
+        // Keep the client AST and extracted style maps for page entries too.
+        clientEntryConfig = { ...clientConfig, output: "hydrate" };
         serverConfig = {
           ...baseConfig,
           output: "html",
@@ -552,12 +596,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           cjsInteropMarkoVite,
         } as any;
         serverEntryConfig = {
-          ...serverConfig,
-          // Legacy server entry: a plain `html` wrapper the compiler can't
-          // distinguish from a real template, so suppress its map here.
-          sourceMaps: false,
-        };
-        serverEntryLinkConfig = {
           ...serverConfig,
           entry: "page",
         };
@@ -720,60 +758,55 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             }
           }
         } else {
-          const optimizeDeps = (config.optimizeDeps ??= {});
-          (optimizeDeps.extensions ??= []).push(".marko");
-
-          if (!isSSR) {
-            const domDeps = compiler.getRuntimeEntryFiles(
-              "dom",
-              opts.translator,
-            );
-            optimizeDeps.include = optimizeDeps.include
-              ? [...optimizeDeps.include, ...domDeps]
-              : domDeps;
-          }
-
-          if (!isTest) {
-            optimizeDeps.entries ??= [
-              "**/*.marko",
-              "!**/__snapshots__/**",
-              `!**/__tests__/**`,
-              `!**/coverage/**`,
-            ];
-          }
-
-          (optimizeDeps.rolldownOptions ??= {}).plugins = [
-            optimizeDeps.rolldownOptions.plugins || [],
-            rolldownPlugin(
-              isSSR ? serverConfig : clientConfig,
-              virtualFiles,
-              async (id) => {
-                if (cacheDir) {
-                  const file = virtualFiles.get(id);
-                  if (file) {
-                    await (virtualFileCacheDirPromise ||= fs.promises.mkdir(
-                      cacheDir,
-                      {
-                        recursive: true,
-                      },
-                    ));
-                    const virtualId = virtualPathToCacheFile(
-                      id,
-                      root,
-                      cacheDir,
-                    );
-                    await fs.promises.writeFile(virtualId, (await file).code);
-                    return virtualId;
-                  }
+          // A live transform can run between the optimizer compiling a
+          // template and writing its bundle. Keep its JS and styles together.
+          const files = new Map<string, VirtualFile>();
+          const optimizer = createOptimizer(
+            {
+              ...(isSSR ? serverConfig : clientConfig),
+              resolveVirtualDependency: createVirtualResolver((id, file) =>
+                files.set(id, file),
+              ),
+            },
+            files,
+            () => devServer?.environments[name]?.depsOptimizer?.metadata,
+            name === "client"
+              ? {
+                  ...clientConfig,
+                  resolveVirtualDependency: createVirtualResolver(
+                    (id, file, source) => {
+                      files.set(id, file);
+                      registerVirtualFile(id, file, source);
+                    },
+                  ),
                 }
-              },
-            ),
-          ];
+              : undefined,
+          );
+          optimizers.set(name, optimizer);
+          // Let Vite merge these options without mutating the original
+          // config it uses to recreate the optimizer on server restart.
+          return {
+            optimizeDeps: {
+              extensions: [".marko"],
+              include: isSSR
+                ? undefined
+                : compiler.getRuntimeEntryFiles("dom", opts.translator),
+              entries:
+                isTest || config.optimizeDeps?.entries != null
+                  ? undefined
+                  : [
+                      "**/*.marko",
+                      "!**/__snapshots__/**",
+                      "!**/__tests__/**",
+                      "!**/coverage/**",
+                    ],
+              rolldownOptions: { plugins: optimizer.plugins },
+            },
+          };
         }
       },
       configResolved(config) {
         basePath = config.base;
-        cacheDir = config.cacheDir && normalizePath(config.cacheDir);
         viteAssetsInclude = config.assetsInclude;
         getMarkoAssetFns = undefined;
         for (const plugin of config.plugins) {
@@ -802,23 +835,28 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             serverConfig,
             serverCJSConfig,
             serverEntryConfig,
-            serverEntryLinkConfig,
           ]) {
             delete compileConfig.linkAssets;
+          }
+          for (const optimizer of optimizers.values()) {
+            delete optimizer.config.linkAssets;
+            delete optimizer.warmup?.linkAssets;
           }
 
           compiler.configure(baseConfig);
         }
       },
       configureServer(_server) {
-        if (!isTest) {
-          clientConfig.hot =
-            serverConfig.hot =
-            serverEntryConfig.hot =
-            serverEntryLinkConfig.hot =
-              true;
+        // Inline plugin instances survive server.restart(). The old server
+        // can populate the new analysis cache while Vite resolves its config.
+        if (devServer) {
+          baseConfig.cache!.clear();
+          virtualFiles.clear();
+          virtualFilesForTemplate.clear();
+          virtualFilesResetForTemplate.clear();
+          liveImporters.clear();
+          prebundledCssModules.clear();
         }
-
         devServer = _server;
         if (_server.config.server.watch !== null) watch(_server);
       },
@@ -831,14 +869,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           if (recompiledAt !== ctx.timestamp) {
             recompiledAt = ctx.timestamp;
             clearTagLookup();
-            // Files a template extracts (eg its styles) wait on its recompile.
-            for (const ids of virtualFilesForTemplate.values()) {
-              for (const id of ids) {
-                if (!isDeferredPromise(virtualFiles.get(id))) {
-                  virtualFiles.set(id, createDeferredPromise());
-                }
+            for (const file of liveImporters.keys()) {
+              for (const id of virtualFilesForTemplate.get(file) || []) {
+                virtualFiles.set(id, undefined);
               }
             }
+            // A reload can drop a direct import and keep only the prebundle.
+            liveImporters.clear();
             for (const env of Object.values(devServer.environments)) {
               for (const [file, mods] of env.moduleGraph.fileToModulesMap) {
                 if (file.endsWith(markoExt) || virtualFiles.has(file)) {
@@ -867,12 +904,12 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         // extracted CSS from style {} blocks) also need to be included
         // in the HMR update so the browser receives the new content.
         const virtualFileIds = virtualFilesForTemplate.get(fileName);
-        if (virtualFileIds) {
-          // This hook runs once per environment for the same file change. A
-          // compile triggered by one environment can resolve the pending
-          // virtual files before another environment's hook runs, so the
-          // pending state is only reset once per change — resetting again
-          // would leave a promise nothing recompiles to resolve.
+        if (
+          virtualFileIds &&
+          liveImporters.get(fileName)?.has(this.environment.name)
+        ) {
+          // The first environment may have already refreshed these files
+          // by the time the next environment handles the same edit.
           const shouldReset =
             virtualFilesResetForTemplate.get(fileName) !== ctx.timestamp;
           if (shouldReset) {
@@ -880,9 +917,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           }
 
           for (const id of virtualFileIds) {
-            if (shouldReset && !isDeferredPromise(virtualFiles.get(id))) {
-              virtualFiles.set(id, createDeferredPromise());
-            }
+            if (shouldReset) virtualFiles.set(id, undefined);
             const mods = this.environment.moduleGraph.getModulesByFile(id);
             if (mods) {
               for (const mod of mods) {
@@ -948,13 +983,18 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             }
 
             if (serverManifest) {
-              const htmlInputs = toHTMLEntries(root, serverManifest.entries);
-              if (serverManifest.loadEntries) {
-                for (const entryId in serverManifest.loadEntries) {
-                  htmlInputs.push(
-                    toLoadHTMLEntry(root, serverManifest.loadEntries[entryId]),
-                  );
-                }
+              const htmlInputs: string[] = [];
+              for (const entry of Object.values(serverManifest.entries)) {
+                const file = normalizePath(path.join(root, entry));
+                htmlInputs.push(addHTMLEntry(file, toClientEntryId(file)));
+              }
+              for (const entry of Object.values(
+                serverManifest.loadEntries || {},
+              )) {
+                const file = toLoadEntryId(
+                  normalizePath(path.join(root, entry)),
+                );
+                htmlInputs.push(addHTMLEntry(file));
               }
 
               if (htmlInputs.length === 0) {
@@ -1012,7 +1052,17 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             return importee;
         }
 
-        if (virtualFiles.has(importee)) {
+        if (importee.startsWith(virtualPrefix)) {
+          const id = importee.slice(virtualPrefix.length);
+          const source = virtualFileReg.exec(id)?.[1];
+          if (!source || !virtualFiles.has(id)) return null;
+          if (importer && this.environment.mode === "dev") {
+            trackLiveImporter(this.environment, source, cleanUrl(importer));
+          }
+          return id;
+        }
+
+        if (virtualFiles.has(cleanUrl(importee))) {
           return importee;
         }
 
@@ -1034,16 +1084,11 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           }
         }
 
+        const originalImportee = importee;
         let importeeInfo = getMarkoFileInfo(importee);
-
         if (importeeInfo) {
-          if (
-            importee[0] !== "." &&
-            importee[0] !== "\0" &&
-            importeeInfo.kind === InternalFileKind.virtual
-          ) {
-            return importee;
-          }
+          // A cached bundle can request CSS by a browser URL or through a
+          // symlink before the template is compiled. Let Vite resolve it.
           importee = importeeInfo.sourceId;
         } else if (!(importOpts as any).scan) {
           if (
@@ -1093,6 +1138,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
 
           if (resolved) {
             resolved.id = toMarkoFileId(cleanUrl(resolved.id), importeeInfo);
+          } else if (importeeInfo.kind === InternalFileKind.virtual) {
+            // A cached optimized bundle can outlive a renamed child template.
+            const local = normalizePath(path.join(root, originalImportee));
+            return devServer &&
+              (await getOptimizedFile(this.environment.name, cleanUrl(local)))
+              ? local
+              : originalImportee;
           }
 
           return resolved;
@@ -1117,11 +1169,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         return null;
       },
       async load(rawId) {
-        // `?raw`, `?url`, ... are vite's to serve: it must see the file as it
-        // is on disk, so the marko file behind the query is left alone.
-        if (hasOpaqueQuery(rawId)) return null;
-
         const id = cleanUrl(rawId);
+        // Vite adds ?direct when the browser requests a stylesheet.
+        if (
+          hasOpaqueQuery(rawId) &&
+          !(virtualFileReg.test(id) && /[?&]direct(?:&|$)/.test(rawId))
+        )
+          return null;
 
         switch (id) {
           case cjsInteropHelpersId:
@@ -1160,24 +1214,38 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
                 null
               );
             }
-            case InternalFileKind.virtual:
-              return (
-                virtualFiles.get(id) ||
-                cachedSources.get(id) ||
-                (cacheDir &&
-                  fs.promises
-                    .readFile(
-                      virtualPathToCacheFile(id, root, cacheDir),
-                      "utf8",
-                    )
-                    .then((code) => {
-                      virtualFiles.set(id, { code });
-                      return code;
-                    })
-                    .catch(() => {
-                      return null;
-                    }))
-              );
+            case InternalFileKind.virtual: {
+              // A browser may request the CSS before its immutable JS, or
+              // import the same template both directly and via a prebundle.
+              const { name } = this.environment;
+              const importer = liveImporters.get(info.sourceId)?.get(name);
+              if (
+                importer &&
+                !virtualFiles.get(id) &&
+                this.environment.mode === "dev"
+              ) {
+                // CSS can arrive first after an edit, even when the page
+                // stopped requesting the direct import. Refresh it on demand.
+                await this.environment.transformRequest(importer);
+              }
+              let optimized;
+              if (devServer && !importer) {
+                optimized = await getOptimizedFile(name, id);
+                // The live import may have resolved during the disk read.
+                if (liveImporters.get(info.sourceId)?.has(name)) {
+                  optimized = null;
+                } else if (
+                  optimized &&
+                  name === "client" &&
+                  devServer.config.server.hmr !== false &&
+                  rawId === id &&
+                  cssModuleReg.test(id)
+                ) {
+                  prebundledCssModules.set(id, optimized.code);
+                }
+              }
+              return optimized || virtualFiles.get(id) || null;
+            }
           }
         }
 
@@ -1315,10 +1383,8 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           isSSR
             ? isCJSModule(id, rootResolveFile)
               ? serverCJSConfig
-              : isServerEntry
-                ? useLinkAssets
-                  ? serverEntryLinkConfig
-                  : serverEntryConfig
+              : isServerEntry && useLinkAssets
+                ? serverEntryConfig
                 : serverConfig
             : isClientEntry
               ? clientEntryConfig
@@ -1452,7 +1518,12 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
 
         return {
           code,
-          map: stripSourceRoot(compiled.map),
+          // Omit the legacy server wrapper's map without disabling style maps
+          // for templates analyzed while compiling it.
+          map:
+            isServerEntry && !useLinkAssets
+              ? undefined
+              : stripSourceRoot(compiled.map),
           meta: { markoAPI: meta.api },
         };
       },
@@ -1463,7 +1534,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
       enforce: "post", // We use a "post" plugin to allow us to read the final generated `.html` from vite.,
       sharedDuringBuild: true,
       transform(_source, id, opts) {
-        if (!opts?.ssr && /\.module\.[^.]+(?:\?|$)/.test(id)) {
+        if (!opts?.ssr && cssModuleReg.test(id)) {
           // CSS modules in vite tree shake, however when coupled with
           // Marko (which leaves code on the server) this leads to no
           // reference to the css module and causes it to be removed
@@ -1676,34 +1747,8 @@ function collectCssFiles(
   return css;
 }
 
-function toHTMLEntries(root: string, serverEntries: ServerManifest["entries"]) {
-  const result: string[] = [];
-
-  for (const id in serverEntries) {
-    const markoFile = normalizePath(path.join(root, serverEntries[id]));
-    const htmlFile = markoFile + htmlExt;
-    virtualFiles.set(htmlFile, {
-      code: generateInputDoc(toClientEntryId(markoFile)),
-    });
-    result.push(htmlFile);
-  }
-
-  return result;
-}
-
 function toLoadHTMLChunkId(relativeFileName: string) {
   return relativeFileName.slice(0, -markoExt.length) + loadEntryExt + htmlExt;
-}
-
-function toLoadHTMLEntry(root: string, relativeFileName: string) {
-  const loadFile = toLoadEntryId(
-    normalizePath(path.join(root, relativeFileName)),
-  );
-  const htmlFile = loadFile + htmlExt;
-  virtualFiles.set(htmlFile, {
-    code: generateInputDoc(loadFile),
-  });
-  return htmlFile;
 }
 
 function getMarkoFileInfo(id: string) {
@@ -1792,33 +1837,6 @@ function fileNameToURL(fileName: string, root: string) {
   }
 
   return `/${relativeURL}`;
-}
-
-function virtualPathToCacheFile(
-  virtualPath: string,
-  root: string,
-  cacheDir: string,
-) {
-  return path.join(
-    cacheDir,
-    normalizePath(path.relative(root, virtualPath)).replace(/[\\/?=&]+/g, "_"),
-  );
-}
-
-function createDeferredPromise<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  }) as DeferredPromise<T>;
-  promise.resolve = resolve;
-  promise.reject = reject;
-  return promise;
-}
-
-function isDeferredPromise<T>(obj: unknown): obj is DeferredPromise<T> {
-  return typeof (obj as Promise<T>)?.then === "function";
 }
 
 function isEmpty(obj: unknown) {

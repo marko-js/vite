@@ -115,6 +115,12 @@ describe("templates with a query", () => {
     );
   });
 
+  it("serves extracted styles for direct CSS requests", async () => {
+    await transform(TEMPLATE);
+    const style = `${TEMPLATE}-virtual.css`;
+    assert.match((await transform(`${style}?direct`))!, /color: green/);
+  });
+
   it("leaves ?raw as the template source", async () => {
     const code = await transform(`${TEMPLATE}?raw`);
     assert.ok(

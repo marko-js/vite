@@ -27,7 +27,7 @@ browser.window.document.querySelector("#clickable").click()
 ```
 
 # HMR 1 (No Reload)
-src/template.marko: "div { color: blue }" → "div { color: red }"
+src/components/layout-component.marko: "color: inherit" → "color: red"
 
 (no change)
 
