@@ -1,5 +1,21 @@
 # Changelog
 
+## 6.2.0
+
+### Minor Changes
+
+- [#330](https://github.com/marko-js/vite/pull/330) [`93a4274`](https://github.com/marko-js/vite/commit/93a42742c7e0eba5bd18ba319abcad2d0dd4cbdc) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Declare `@marko/vite` as an ES module so TypeScript recognizes the default import as a callable plugin in NodeNext projects. The runtime entry remains `dist/index.mjs`.
+  
+  Only the public declaration is included in the package. Import types such as `Options` from `@marko/vite`. Deep imports of internal declarations under `@marko/vite/dist/` no longer resolve.
+  
+  CommonJS configs checked with `module: "node16"` or `module: "node18"` can now report TS1479. Rename the config to `vite.config.mts` or use `module: "nodenext"` with TypeScript 5.8 or newer on a Node version that supports requiring ES modules.
+
+### Patch Changes
+
+- [#332](https://github.com/marko-js/vite/pull/332) [`8106751`](https://github.com/marko-js/vite/commit/8106751900861bc10ec43dfa49c3980440a59243) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Keep Vitest watch reruns up to date when child tags, tag libraries, or inline styles change. Tests now pick up newly added tags and recover after a missing or invalid tag is fixed.
+  
+  Vitest 5 test runs skip the disk cache for Marko templates and modules with tag imports such as `import Child from "<child>"`, since their compiled output depends on other files.
+
 ## 6.1.15
 
 ### Patch Changes
