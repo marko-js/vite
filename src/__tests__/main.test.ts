@@ -117,6 +117,7 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
             assetsInlineLimit: 0,
             emptyOutDir: false, // Avoid server / client deleting files from each other.
             ssr: path.join(dir, "src/index.js"),
+            rolldownOptions: { output: { entryFileNames: "[name].mjs" } },
           },
         });
 

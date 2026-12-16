@@ -17,12 +17,12 @@
   },
   "license": "MIT",
   "author": "Dylan Piercey <dpiercey@ebay.com>",
+  "type": "module",
   "main": "./dist/index.mjs",
   "types": "dist/index.d.ts",
   "files": [
-    "dist",
-    "!**/__tests__",
-    "!**/*.tsbuildinfo"
+    "dist/*.mjs",
+    "dist/index.d.ts"
   ],
   "scripts": {
     "build": "tsc -b && tsx build.mts",
