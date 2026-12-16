@@ -11,7 +11,7 @@ export const hmr = [
 
   {
     changes: [
-      ["src/template.marko", "div { color: blue }", "div { color: red }"],
+      ["src/components/layout-component.marko", "color: inherit", "color: red"],
     ],
     steps() {
       browser.window.document.querySelector<HTMLElement>("#clickable")!.click();

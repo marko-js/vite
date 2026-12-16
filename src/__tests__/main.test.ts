@@ -33,6 +33,7 @@ type HMRStep = { changes: HMRChange[]; steps?: Step | Step[] };
 interface FixtureConfig {
   ssr: boolean;
   steps?: Step | Step[];
+  afterDev?: Step;
   hmr?: HMRStep[];
   options?: Options;
   env?: Record<string, string>;
@@ -170,6 +171,7 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
         } finally {
           await devServer.close();
         }
+        await config.afterDev?.();
       });
 
       it("build", async () => {
@@ -301,9 +303,14 @@ async function testHMR(dir: string, config: FixtureConfig) {
   const devServer = await vite.createServer({
     root: dir,
     mode: "development",
-    appType: "custom",
+    appType: config.ssr ? "custom" : "spa",
     logLevel: "error",
-    plugins: [markoPlugin(config.options), injectHmrEventsPlugin()],
+    plugins: [
+      markoPlugin(
+        config.ssr ? config.options : { ...config.options, linked: false },
+      ),
+      injectHmrEventsPlugin(),
+    ],
     optimizeDeps: { force: true },
     server: {
       port: 0,

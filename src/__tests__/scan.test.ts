@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import url from "url";
 
+import marko from "..";
 import { scan } from "../scan";
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
@@ -22,5 +23,25 @@ describe("scan", () => {
         '\nimport "test-package/components/class-component.marko";',
       ].join(""),
     );
+  });
+
+  it("keeps Class API load imports eager after dependency discovery in dev", async () => {
+    const { createServer } = await import("vite");
+    const server = await createServer({
+      root: path.join(__dirname, "fixtures/isomorphic-link-assets-class"),
+      plugins: [marko()],
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { force: true, entries: ["src/lazy.marko"] },
+      logLevel: "error",
+    });
+    try {
+      const { client } = server.environments;
+      await client.depsOptimizer!.scanProcessing;
+      const result = await client.transformRequest("/src/lazy.marko");
+      assert.ok(result);
+      assert.doesNotMatch(result.code, /load-tag-browser/);
+    } finally {
+      await server.close();
+    }
   });
 });
