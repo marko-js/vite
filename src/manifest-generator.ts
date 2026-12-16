@@ -142,7 +142,8 @@ export function getPreventFOUCParts(preload: string[], scopeId: string) {
     InjectType.AssetAttrs,
     `>html{visibility:hidden !important}</style><script marko-vite-preload="${scope}" async blocking=render type=module`,
     InjectType.AssetAttrs,
-    ">await Promise.allSettled([",
+    // Wait for all styles, but surface client entry failures before revealing the page.
+    ">for(const r of await Promise.allSettled([",
   ];
 
   let sep = "";
@@ -156,7 +157,7 @@ export function getPreventFOUCParts(preload: string[], scopeId: string) {
   }
 
   parts.push(
-    `]);document.querySelectorAll('[marko-vite-preload="${scope}"]').forEach(el=>el.remove());</script>`,
+    `]))if(r.status==='rejected')reportError(r.reason);document.querySelectorAll('[marko-vite-preload="${scope}"]').forEach(el=>el.remove());</script>`,
   );
   return parts;
 }

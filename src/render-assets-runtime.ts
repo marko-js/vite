@@ -74,14 +74,14 @@ function renderAssets(slot) {
           let sep = "";
           html += \`<style marko-vite-preload\${this.___viteInjectAttrs}>html{visibility:hidden !important}</style>\`;
           html += \`<script marko-vite-preload async blocking=render type=module\${this.___viteInjectAttrs}>\`;
-          html += "await Promise.allSettled([";
+          html += "for(const r of await Promise.allSettled([";
 
           for (const id of preload) {
             html += sep + \`import(\${JSON.stringify(base + id)})\`;
             sep = ",";
           }
 
-          html += "]);";
+          html += "]))if(r.status==='rejected')reportError(r.reason);";
           html += "document.querySelectorAll('[marko-vite-preload]').forEach(el=>el.remove());";
           html += \`</script>\`;
         }
