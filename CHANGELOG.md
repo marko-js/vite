@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.2.1
+
+### Patch Changes
+
+- [#335](https://github.com/marko-js/vite/pull/335) [`8df9915`](https://github.com/marko-js/vite/commit/8df991566f0fb9873935f510fdcf3e10180f8af5) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Keep CSS module class names stable across development server restarts and checkout paths. Vite now hashes the styles from `<style/styles>` without their source maps. DevTools can still trace styles back to the original Marko template, including in prebundled workspace packages.
+
+- [#333](https://github.com/marko-js/vite/pull/333) [`4bc5a4b`](https://github.com/marko-js/vite/commit/4bc5a4b0b839d20cfb8d41ee49c4790f40c48a35) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Report failed client imports to the browser during development. The page still waits for all preloads to settle before becoming visible, even if an import fails.
+
 ## 6.2.0
 
 ### Minor Changes
