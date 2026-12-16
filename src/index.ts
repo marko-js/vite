@@ -6,6 +6,7 @@ import fs from "fs";
 import path from "path";
 import { relativeImportPath } from "relative-import-path";
 import type * as vite from "vite";
+import type {} from "vitest/config";
 
 import cjsInteropTranslate, {
   cjsInteropHelpersCode,
@@ -111,6 +112,7 @@ const virtualFilesForTemplate = new Map<string, Set<string>>();
 const virtualFilesResetForTemplate = new Map<string, number>();
 const ssrTransformCache = new Map<string, string>();
 const importTagReg = /^<([^>]+)>$/;
+const quotedTagReg = /["'`]<[^>\s"'`]+>["'`]/;
 // Styles Vite's `assetsInclude` skips (it handles css/preprocessors itself),
 // plus zero-runtime stylesheet modules (`*.css.ts`, vanilla-extract and
 // friends) -- those look pure, exporting only class name strings, but compiling
@@ -232,6 +234,9 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
     try {
       result = await compiler.compile(source, filename, config);
     } catch (err) {
+      if (devServer?.config.server.hmr === false && id === filename) {
+        transformWatchFiles.set(id, null);
+      }
       throw toBundlerError(err, id);
     }
     let printed = printedWarnings.get(filename);
@@ -275,7 +280,9 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   const pageAssetIds = new Map<string, string>();
   const loadAssetIds = new Map<string, string>();
   const cachedSources = new Map<string, string>();
-  const transformWatchFiles = new Map<string, string[]>();
+  const watchers = new WeakSet<vite.FSWatcher>();
+  // A failed compile has no dependency metadata yet.
+  const transformWatchFiles = new Map<string, string[] | null>();
   const transformAnalyzedTags = new Map<string, Set<string>>();
   // When a change that can alter any template's compile was last handled.
   let recompiledAt: number | undefined;
@@ -291,11 +298,114 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   const isSideEffectFile = (file: string) =>
     isMarkoFile(file) || styleImportReg.test(file) || viteAssetsInclude(file);
 
+  function watch(server: vite.ViteDevServer) {
+    const { watcher } = server;
+    if (watchers.has(watcher)) return;
+    watchers.add(watcher);
+    const noHMR = server.config.server.hmr === false;
+    watcher.on("all", (type, originalFileName) => {
+      const fileName = normalizePath(originalFileName);
+      cachedSources.delete(fileName);
+
+      // Extracted styles have no file on disk to notify the watcher.
+      if (noHMR) {
+        for (const id of virtualFilesForTemplate.get(fileName) || []) {
+          watcher.emit("change", id);
+        }
+      }
+
+      if (type === "unlink") {
+        entryIds.delete(fileName);
+        transformWatchFiles.delete(fileName);
+        transformAnalyzedTags.delete(fileName);
+        virtualFilesForTemplate.delete(fileName);
+      }
+
+      // With HMR disabled (e.g. Vitest), hotUpdate never runs. Report
+      // affected templates as changed so the runner also reruns their tests.
+      const templateChanged = noHMR && isMarkoFile(fileName);
+      let parents: Set<string> | undefined;
+      const lookupChanged =
+        noHMR &&
+        changesTagLookup(fileName, type === "add" || type === "unlink");
+      if (lookupChanged) {
+        clearTagLookup();
+      } else if (templateChanged) {
+        clearScanCache(fileName);
+        parents = affectedParents(fileName);
+      }
+      for (const [id, files] of transformWatchFiles) {
+        if (
+          lookupChanged ||
+          parents?.has(id) ||
+          (files ? anyMatch(files, fileName) : templateChanged)
+        ) {
+          watcher.emit("change", id);
+        }
+      }
+    });
+  }
+
+  function changesTagLookup(file: string, addedOrRemoved: boolean) {
+    if (taglibFileReg.test(file)) return true;
+    if (!addedOrRemoved) return false;
+    const relative = path.posix.relative(root, file);
+    return (
+      tagTemplateReg.test(relative) ||
+      tagEntryFileReg.test(relative) ||
+      optionalWatchFileReg.test(file)
+    );
+  }
+
+  function clearTagLookup() {
+    compiler.taglib.clearCaches();
+    baseConfig.cache!.clear();
+    clearScanCache();
+  }
+
+  function affectedParents(fileName: string) {
+    // When a child tag template changes, parent templates that analyzed
+    // it may need recompilation (e.g., input destructuring changes in
+    // Tags API affect the parent's compiled output), and so may theirs: a
+    // grandchild's `<return>` decides its parent's tag variable.
+    const analyzedBy = new Map<string, string[]>();
+    for (const [parent, files] of transformAnalyzedTags) {
+      for (const file of files) {
+        const parents = analyzedBy.get(file);
+        if (parents) parents.push(parent);
+        else analyzedBy.set(file, [parent]);
+      }
+    }
+    const changed = new Set([fileName]);
+    for (const file of changed) {
+      for (const parent of analyzedBy.get(file) || []) {
+        // A set visits each entry once, so an import cycle ends the walk.
+        changed.add(parent);
+      }
+    }
+    changed.delete(fileName);
+    return changed;
+  }
+
   return [
     {
       name: "marko-vite:pre",
       enforce: "pre", // Must be pre to allow us to resolve assets before vite.
       sharedDuringBuild: true,
+      configureVitest({ vitest, defineCacheKeyGenerator }) {
+        // Only the root server watches files, even for projects that compile
+        // their templates on a separate Vite server.
+        if (vitest.config.watch) watch(vitest.vite);
+
+        // A template's compile also depends on its child tags, its tag
+        // libraries and MARKO_DEBUG, which Vitest's file cache key leaves out.
+        // JS imports like `import Child from "<child>"` also use tag lookup.
+        defineCacheKeyGenerator?.(({ id, sourceCode }) =>
+          isMarkoFile(cleanUrl(id)) || quotedTagReg.test(sourceCode)
+            ? false
+            : undefined,
+        );
+      },
       generateBundle(_outputOptions, bundle) {
         if (
           !serverManifest?.loadEntries ||
@@ -710,43 +820,17 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         }
 
         devServer = _server;
-        devServer.watcher.on("all", (type, originalFileName) => {
-          const fileName = normalizePath(originalFileName);
-          cachedSources.delete(fileName);
-
-          if (type === "unlink") {
-            entryIds.delete(fileName);
-            transformWatchFiles.delete(fileName);
-            transformAnalyzedTags.delete(fileName);
-            virtualFilesForTemplate.delete(fileName);
-          }
-
-          for (const [id, files] of transformWatchFiles) {
-            if (anyMatch(files, fileName)) {
-              devServer.watcher.emit("change", id);
-            }
-          }
-        });
+        if (_server.config.server.watch !== null) watch(_server);
       },
 
       async hotUpdate(ctx) {
         const fileName = normalizePath(ctx.file);
-        const relativeFileName = path.posix.relative(root, fileName);
-
-        if (
-          taglibFileReg.test(fileName) ||
-          (ctx.type !== "update" &&
-            (tagTemplateReg.test(relativeFileName) ||
-              tagEntryFileReg.test(relativeFileName) ||
-              optionalWatchFileReg.test(fileName)))
-        ) {
+        if (changesTagLookup(fileName, ctx.type !== "update")) {
           // Any template may now find a different tag or sibling file, so every
           // one is recompiled. This hook runs once per environment per change.
           if (recompiledAt !== ctx.timestamp) {
             recompiledAt = ctx.timestamp;
-            compiler.taglib.clearCaches();
-            baseConfig.cache!.clear();
-            clearScanCache();
+            clearTagLookup();
             // Files a template extracts (eg its styles) wait on its recompile.
             for (const ids of virtualFilesForTemplate.values()) {
               for (const id of ids) {
@@ -772,29 +856,10 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         clearScanCache(fileName);
         const modules = new Set(ctx.modules);
 
-        // When a child tag template changes, parent templates that analyzed
-        // it may need recompilation (e.g., input destructuring changes in
-        // Tags API affect the parent's compiled output), and so may theirs: a
-        // grandchild's `<return>` decides its parent's tag variable.
-        const analyzedBy = new Map<string, string[]>();
-        for (const [parent, files] of transformAnalyzedTags) {
-          for (const file of files) {
-            const parents = analyzedBy.get(file);
-            if (parents) parents.push(parent);
-            else analyzedBy.set(file, [parent]);
-          }
-        }
-        const changed = new Set([fileName]);
-        for (const file of changed) {
-          for (const parent of analyzedBy.get(file) || []) {
-            // A set visits each entry once, so an import cycle ends the walk.
-            changed.add(parent);
-            const mods = this.environment.moduleGraph.getModulesByFile(parent);
-            if (mods) {
-              for (const mod of mods) {
-                modules.add(mod);
-              }
-            }
+        for (const file of affectedParents(fileName)) {
+          const mods = this.environment.moduleGraph.getModulesByFile(file);
+          if (mods) {
+            for (const mod of mods) modules.add(mod);
           }
         }
 
@@ -956,6 +1021,12 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           importer = cleanUrl(importer);
 
           if (tagName) {
+            if (
+              devServer?.config.server.hmr === false &&
+              !isMarkoFile(importer)
+            ) {
+              transformWatchFiles.set(importer, []);
+            }
             const tagDef = compiler.taglib
               .buildLookup(path.dirname(importer))
               .getTag(tagName);
