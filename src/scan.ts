@@ -1,45 +1,65 @@
-import * as compiler from "@marko/compiler";
+import type { Lookup, Project } from "@marko/compiler/project";
 import fs from "fs";
 import { createParser, TagType } from "htmljs-parser";
 import path from "path";
-import { relativeImportPath } from "relative-import-path";
+
+import { normalizePath } from "./normalize-path";
 
 const nmsReg = /[\\/]node_modules[\\/]/;
-let cache = new Map<string, Set<string>>();
-export function clearScanCache(filename?: string) {
-  if (filename) cache.delete(filename);
-  else cache = new Map();
+export function createScanner(project: Project) {
+  const cache = new Map<string, ReturnType<typeof scanFile>>();
+  return {
+    invalidate(filename: string) {
+      cache.delete(filename);
+    },
+    scan(filename: string, code: string) {
+      const entry = project.lookup(path.dirname(filename));
+      const result = new Set([filename]);
+      let imports = "";
+      // The set grows as we walk it, visiting each installed template once even in a cycle.
+      for (const file of result) {
+        const lookup =
+          file === filename ? entry : project.lookup(path.dirname(file));
+        let cached = cache.get(file);
+        if (cached?.lookup !== lookup) {
+          try {
+            cached = scanFile(
+              lookup,
+              file === filename ? code : fs.readFileSync(file, "utf8"),
+            );
+          } catch {
+            continue;
+          }
+          cache.set(file, cached);
+        }
+        for (const [dep, name] of cached.deps) {
+          if (!result.has(dep)) {
+            result.add(dep);
+            // All imports are emitted from the entry. A nested tag can be
+            // private to its package or shadowed by a different tag there.
+            const request =
+              lookup === entry || entry.get(name)?.template === dep
+                ? entry.importFor(filename, name)
+                : normalizePath(dep);
+            imports += `\nimport ${JSON.stringify(request)};`;
+          }
+        }
+      }
+      return imports;
+    },
+  };
 }
 
-export function scan(filename: string, code: string): string {
-  let deps = cache.get(filename);
-  let imports = "";
-
-  if (!deps) {
-    deps = new Set([filename]);
-    scanFile(filename, code, deps);
-    cache.set(filename, deps);
-  }
-
-  for (const dep of deps) {
-    if (dep !== filename) {
-      imports += `\nimport "${relativeImportPath(filename, dep)}";`;
-    }
-  }
-
-  return imports;
-}
-
-function scanFile(filename: string, code: string, result: Set<string>) {
-  const lookup = compiler.taglib.buildLookup(path.dirname(filename));
+function scanFile(lookup: Lookup, code: string) {
+  const deps = new Map<string, string>();
   const parser = createParser({
     onError() {
       // ignore
     },
     onOpenTagName(range) {
-      const tagDef = range.expressions.length
-        ? undefined
-        : lookup.getTag(parser.read(range));
+      if (range.expressions.length) return TagType.html;
+      const name = parser.read(range);
+      const tagDef = lookup.get(name);
       const parseOptions = tagDef?.parseOptions;
 
       if (parseOptions) {
@@ -56,44 +76,14 @@ function scanFile(filename: string, code: string, result: Set<string>) {
         }
       }
 
-      if (tagDef && !tagDef.html && tagDef.template) {
-        trackTag(tagDef.template, result);
-      }
+      const template = tagDef?.template;
+      if (template && nmsReg.test(template) && template.endsWith(".marko"))
+        deps.set(template, name);
 
       return TagType.html;
     },
   });
 
-  try {
-    parser.parse(code);
-  } catch {
-    // ignore
-  }
-}
-
-function trackTag(template: string, result: Set<string>) {
-  if (
-    !nmsReg.test(template) ||
-    !template.endsWith(".marko") ||
-    result.has(template)
-  ) {
-    return;
-  }
-
-  let deps = cache.get(template);
-
-  if (!deps) {
-    deps = new Set([template]);
-    try {
-      scanFile(template, fs.readFileSync(template, "utf-8"), deps);
-    } catch {
-      // ignore
-    }
-
-    cache.set(template, deps);
-  }
-
-  for (const dep of deps) {
-    result.add(dep);
-  }
+  parser.parse(code);
+  return { lookup, deps };
 }

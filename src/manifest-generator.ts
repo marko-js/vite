@@ -1,80 +1,21 @@
-import { ElementType } from "domelementtype";
-import { Comment, DomHandler, Element, Node } from "domhandler";
-import { Parser } from "htmlparser2";
+import type { Element, Node } from "domhandler";
+import { ElementType, parseDocument } from "htmlparser2";
 
 import serialize, { InjectType } from "./serializer";
 
 type SerializedOrNull = null | ReturnType<typeof serialize>;
-export interface DocManifest {
-  preload: string[];
-  "head-prepend": SerializedOrNull;
-  head: SerializedOrNull;
-  "body-prepend": SerializedOrNull;
-  body: SerializedOrNull;
-}
 
 export interface LinkAssetsDocManifest {
   block: SerializedOrNull;
   defer: SerializedOrNull;
 }
 
-const MARKER_COMMENT = "MARKO_VITE";
-
-export function generateDocManifest(
-  basePath: string,
-  rawHtml: string,
-): Promise<DocManifest> {
-  return new Promise((resolve, reject) => {
-    const parser = new Parser(
-      new DomHandler(function (err, dom) {
-        if (err) {
-          return reject(err);
-        }
-
-        const htmlChildren = dom.find(isElement)!.childNodes;
-        const preload: string[] = [];
-        const headPrepend: Node[] = [];
-        const head: Node[] = [];
-        const bodyPrepend: Node[] = [];
-        const body: Node[] = [];
-        splitNodesByMarker(
-          (
-            htmlChildren.find(
-              (node) => isElement(node) && node.tagName === "head",
-            ) as Element
-          ).childNodes,
-          headPrepend,
-          head,
-        );
-        splitNodesByMarker(
-          (
-            htmlChildren.find(
-              (node) => isElement(node) && node.tagName === "body",
-            ) as Element
-          ).childNodes,
-          bodyPrepend,
-          body,
-        );
-
-        resolve({
-          preload,
-          "head-prepend": serializeOrNull(basePath, headPrepend, preload),
-          head: serializeOrNull(basePath, head, preload),
-          "body-prepend": serializeOrNull(basePath, bodyPrepend, preload),
-          body: serializeOrNull(basePath, body, preload),
-        });
-      }),
-    );
-    parser.write(rawHtml);
-    parser.end();
-  });
-}
-
 /**
- * Like `generateDocManifest`, but for the Marko compiler's built-in asset
- * orchestration where assets are grouped by whether they should be render
- * blocking instead of by document position. Only assets that could cause
- * FOUC (or worse) when delayed are blocking — stylesheets and render
+ * Builds the manifest entry the `linkAssets` runtime flushes for an asset id
+ * from the html document Vite generated for its entry, with its assets
+ * grouped by whether they should be render blocking instead of by document
+ * position. Only assets that could cause FOUC (or worse) when delayed are
+ * blocking — stylesheets and render
  * blocking scripts are written inline with the html that uses them, while
  * everything else (preloads, async/module scripts) can be injected after
  * the fact (e.g. on a visibility trigger).
@@ -90,49 +31,35 @@ export function generateLinkAssetsManifest(
   basePath: string,
   rawHtml: string,
   preventFOUC?: string,
-): Promise<LinkAssetsDocManifest> {
-  return new Promise((resolve, reject) => {
-    const parser = new Parser(
-      new DomHandler(function (err, dom) {
-        if (err) {
-          return reject(err);
-        }
+): LinkAssetsDocManifest {
+  const htmlChildren =
+    parseDocument(rawHtml).childNodes.find(isElement)!.childNodes;
+  const preload: string[] = [];
+  const block: Node[] = [];
+  const defer: Node[] = [];
 
-        const htmlChildren = dom.find(isElement)!.childNodes;
-        const preload: string[] = [];
-        const block: Node[] = [];
-        const defer: Node[] = [];
+  for (const parent of htmlChildren) {
+    if (
+      isElement(parent) &&
+      (parent.tagName === "head" || parent.tagName === "body")
+    ) {
+      for (const node of parent.childNodes) {
+        (preventFOUC || isBlockingNode(node) ? block : defer).push(node);
+      }
+    }
+  }
 
-        for (const parent of htmlChildren) {
-          if (
-            isElement(parent) &&
-            (parent.tagName === "head" || parent.tagName === "body")
-          ) {
-            for (const node of parent.childNodes) {
-              if ((node as Comment).data === MARKER_COMMENT) continue;
-              (preventFOUC || isBlockingNode(node) ? block : defer).push(node);
-            }
-          }
-        }
+  let blockParts = serialize(basePath, block, preload);
+  const deferParts = serialize(basePath, defer, preload);
 
-        let blockParts = serialize(basePath, block, preload);
-        const deferParts = serialize(basePath, defer, preload);
+  if (preventFOUC && preload.length) {
+    blockParts = getPreventFOUCParts(preload, preventFOUC).concat(blockParts);
+  }
 
-        if (preventFOUC && preload.length) {
-          blockParts = getPreventFOUCParts(preload, preventFOUC).concat(
-            blockParts,
-          );
-        }
-
-        resolve({
-          block: blockParts.length ? blockParts : null,
-          defer: deferParts.length ? deferParts : null,
-        });
-      }),
-    );
-    parser.write(rawHtml);
-    parser.end();
-  });
+  return {
+    block: blockParts.length ? blockParts : null,
+    defer: deferParts.length ? deferParts : null,
+  };
 }
 
 export function getPreventFOUCParts(preload: string[], scopeId: string) {
@@ -184,36 +111,9 @@ function isBlockingNode(node: Node): boolean {
 }
 
 export function generateInputDoc(entry: string) {
-  return `<!DOCTYPE html><html><head><!--${MARKER_COMMENT}--></head><body><!--${MARKER_COMMENT}--><script async type="module" src=${JSON.stringify(
+  return `<!DOCTYPE html><html><head></head><body><script async type="module" src=${JSON.stringify(
     entry,
   )}></script></body></html>`;
-}
-
-function serializeOrNull(basePath: string, nodes: Node[], preload: string[]) {
-  const result = serialize(basePath, nodes, preload);
-  if (result.length) {
-    return result;
-  }
-
-  return null;
-}
-
-function splitNodesByMarker(nodes: Node[], before: Node[], after: Node[]) {
-  for (let i = 0; i < nodes.length; i++) {
-    let node = nodes[i];
-
-    if ((node as Comment).data === MARKER_COMMENT) {
-      i++;
-      for (; i < nodes.length; i++) {
-        node = nodes[i];
-        after.push(node);
-      }
-
-      break;
-    }
-
-    before.push(node);
-  }
 }
 
 function isElement(node: Node): node is Element {

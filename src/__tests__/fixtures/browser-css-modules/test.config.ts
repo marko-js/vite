@@ -8,7 +8,7 @@ export async function afterDev() {
   const server = await createServer({
     root: import.meta.dirname,
     logLevel: "error",
-    plugins: [marko({ linked: false })],
+    plugins: [marko()],
     server: { middlewareMode: true, hmr: false, watch: null },
   });
 
@@ -29,8 +29,11 @@ export async function afterDev() {
 
     // A live import must bypass both cached stylesheets.
     const live = await client.transformRequest("/src/linked.marko");
-    assert.match(live?.code ?? "", /linked\.marko-virtual\.module\.css\?t=\d+/);
-    assert.match(live?.code ?? "", /linked\.marko-virtual\.css\?t=\d+/);
+    assert.match(
+      live?.code ?? "",
+      /linked\.marko\?marko-virtual=\.module\.css/,
+    );
+    assert.match(live?.code ?? "", /linked\.marko\?marko-virtual=\.css/);
   } finally {
     await server.close();
   }

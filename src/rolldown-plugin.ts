@@ -1,26 +1,30 @@
-import * as compiler from "@marko/compiler";
+import {
+  type Compiler,
+  type CompileResult,
+  resolveVirtualFile,
+  type VirtualFile,
+} from "@marko/compiler/core";
 import fs from "fs";
 import path from "path";
 import type { DepOptimizationMetadata, Rolldown } from "vite";
 
-import { scan } from "./scan";
+import { normalizePath } from "./normalize-path";
+import { resolveTag } from "./resolve";
 
-export interface VirtualFile {
-  code: string;
-  map?: any;
-}
+const virtualFileReg = /\?marko-virtual=/;
+const nodeModulesReg = /[\\/]node_modules[\\/]/;
 
 type Files = Map<string, VirtualFile>;
 const virtualManifest = "marko-virtual.json";
-export const virtualPrefix = "virtual:marko:";
-const nodeModulesReg = /[\\/]node_modules[\\/]/;
 
 export default function createOptimizer(
-  config: compiler.Config,
-  virtualFiles: Files,
+  compiler: Compiler,
+  output: "html" | "dom",
   getMetadata: () => DepOptimizationMetadata | undefined,
-  warmup?: compiler.Config,
+  scan: (filename: string, code: string) => string,
+  onCompiled: (result: CompileResult) => void,
 ) {
+  const virtualFiles: Files = new Map();
   const published = new WeakMap<DepOptimizationMetadata, Promise<Files>>();
   let pending: { previous: DepOptimizationMetadata; files: Files } | undefined;
 
@@ -51,21 +55,16 @@ export default function createOptimizer(
     return files;
   }
 
-  const baseConfig = {
-    ...config,
-    cache: new Map(),
-  } satisfies compiler.Config;
   const plugins: Rolldown.Plugin[] = [
     {
       name: "marko:virtual",
       resolveId: {
-        filter: { id: /^virtual:marko:/ },
-        handler(source) {
-          const id = source.slice(virtualPrefix.length);
-          if (!virtualFiles.has(id)) return null;
-          return /\.(?:[cm]?[jt]s|json)$/i.test(id)
-            ? id
-            : { id, external: "absolute" };
+        filter: { id: virtualFileReg },
+        handler(source, importer) {
+          const virtual = resolveVirtualFile(source, importer);
+          if (!virtual) return null;
+          const id = optimizerId(virtual.id);
+          return virtualFileReg.test(id) ? id : { id, external: "absolute" };
         },
       },
       // Scans and export probes also compile templates. Only persist the
@@ -92,15 +91,19 @@ export default function createOptimizer(
         if (previous) pending = { previous, files };
       },
       load: {
-        filter: { id: /\.marko-virtual\./ },
+        filter: { id: virtualFileReg },
         handler(id) {
-          const file = virtualFiles.get(id);
-          return (
-            file && {
-              ...file,
-              moduleType: path.extname(id).slice(1) as Rolldown.ModuleType,
-            }
-          );
+          const virtual = resolveVirtualFile(id);
+          if (!virtual) return;
+          const file = virtualFiles.get(normalizePath(virtual.id));
+          if (!file) this.error(`@marko/vite: missing generated file ${id}`);
+          return {
+            code: file.code,
+            map: file.map,
+            moduleType: path
+              .extname(virtual.filename)
+              .slice(1) as Rolldown.ModuleType,
+          };
         },
       },
     },
@@ -109,15 +112,14 @@ export default function createOptimizer(
       resolveId: {
         filter: { id: /^<([^>]+)>$/ },
         handler(source, importer) {
-          const tagName = importer && source.slice(1, -1);
-          if (tagName) {
-            const tagDef = compiler.taglib
-              .buildLookup(path.dirname(importer))
-              .getTag(tagName);
-            const tagFile = tagDef && (tagDef.template || tagDef.renderer);
-            if (tagFile) {
-              return { id: tagFile };
-            }
+          const tagFile =
+            importer &&
+            resolveTag(
+              compiler.project.lookup(path.dirname(importer)),
+              source.slice(1, -1),
+            );
+          if (tagFile) {
+            return { id: tagFile };
           }
         },
       },
@@ -125,16 +127,20 @@ export default function createOptimizer(
         filter: { id: /\.marko$/ },
         async handler(id) {
           const code = await this.fs.readFile(id, { encoding: "utf8" });
-          const dependency = nodeModulesReg.test(id);
-          // Warm the live analysis cache with application templates from
-          // discovery. Installed packages stay in the optimizer's cache.
-          const compiled = await compiler.compile(
-            code,
-            id,
-            (!dependency && optimizer.warmup) || baseConfig,
-          );
+          // Prebundled, so without the hot-reload runtime.
+          const compiled = await compiler.compile(id, {
+            source: code,
+            output,
+            hot: false,
+          });
+          for (const file of compiled.files) {
+            virtualFiles.set(optimizerId(file.id), file);
+          }
+          onCompiled(compiled);
           return {
-            code: dependency ? compiled.code : compiled.code + scan(id, code),
+            code: nodeModulesReg.test(id)
+              ? compiled.code
+              : compiled.code + scan(id, code),
             map: compiled.map,
             moduleType: "js",
           };
@@ -142,6 +148,14 @@ export default function createOptimizer(
       },
     },
   ];
-  const optimizer = { plugins, config: baseConfig, getFiles, warmup };
-  return optimizer;
+  return { plugins, getFiles };
+}
+
+// Optimized JS keeps its own styles even if the template is also compiled live.
+// Distinct paths keep the CSS module names tied to the bundle that imported them.
+function optimizerId(file: string) {
+  const id = normalizePath(file);
+  return /\.(?:[cm]?[jt]s|json)$/i.test(id)
+    ? id
+    : id.replace("?marko-virtual=", "-virtual");
 }

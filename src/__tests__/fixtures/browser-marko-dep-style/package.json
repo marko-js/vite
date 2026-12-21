@@ -1,0 +1,6 @@
+{
+  "name": "browser-marko-dep-style",
+  "dependencies": {
+    "test-package": "0.0.0"
+  }
+}

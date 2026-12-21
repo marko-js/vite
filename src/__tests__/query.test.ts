@@ -78,7 +78,7 @@ describe("templates with a query", () => {
       // Requesting the same file with and without a query re-triggers dep
       // discovery, which leaves `server.close()` hanging.
       optimizeDeps: { noDiscovery: true, include: [] },
-      plugins: [markoPlugin({ linked: false })],
+      plugins: [markoPlugin()],
     });
   });
 
@@ -110,15 +110,20 @@ describe("templates with a query", () => {
 
   it("compiles a template requested with a cache busting query", async () => {
     assert.equal(
-      compiledTemplate(await transform(`${TEMPLATE}?v=abc`)),
+      compiledTemplate(await transform(`${TEMPLATE}?v=abc`)).replaceAll(
+        // Vite requests a template's own query modules, as the files it
+        // extracted are, with the version it was requested with.
+        `${TEMPLATE}?v=abc&`,
+        `${TEMPLATE}?`,
+      ),
       compiledTemplate(await transform(TEMPLATE)),
     );
   });
 
   it("serves extracted styles for direct CSS requests", async () => {
     await transform(TEMPLATE);
-    const style = `${TEMPLATE}-virtual.css`;
-    assert.match((await transform(`${style}?direct`))!, /color: green/);
+    const style = `${TEMPLATE}?marko-virtual=.css`;
+    assert.match((await transform(`${style}&direct`))!, /color: green/);
   });
 
   it("leaves ?raw as the template source", async () => {

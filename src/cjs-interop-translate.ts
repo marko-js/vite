@@ -1,5 +1,6 @@
-import { types as t } from "@marko/compiler";
 import { importNamed } from "@marko/compiler/babel-utils";
+import { getOutputOptions } from "@marko/compiler/internal/translator";
+import * as t from "@marko/compiler/types";
 
 import { isCJSModule } from "./resolve";
 
@@ -38,26 +39,39 @@ export const cjsInteropHelpersCode = `export const importNS = m => m && (m.defau
 export const importDefault = m => m?.default?.__esModule ? m.default : m;
 `;
 
-export default {
-  Program: {
-    exit(program: t.NodePath<t.Program>) {
-      const { cjsInteropMarkoVite } = program.hub.file.markoOpts as any;
-      if (!cjsInteropMarkoVite) return;
-      const { filter } = cjsInteropMarkoVite;
-      const children = program.get("body");
-
-      for (let i = children.length; i--;) {
-        const child = children[i];
-        if (child.isImportDeclaration()) {
-          translateImport(child, filter);
+/**
+ * The translate hook for the server output of a template in a CommonJS package;
+ * `filter` keeps an import as it is when it returns `false`.
+ */
+export default function createCjsInteropTranslate(
+  filter?: (request: string) => boolean,
+) {
+  return {
+    Program: {
+      exit(program: t.NodePath<t.Program>) {
+        const filename = program.hub.file.opts.filename!;
+        if (
+          getOutputOptions().output !== "html" ||
+          !isCJSModule(filename, filename)
+        ) {
+          return;
         }
-      }
+
+        const children = program.get("body");
+        for (let i = children.length; i--;) {
+          const child = children[i];
+          if (child.isImportDeclaration()) {
+            translateImport(child, filename, filter);
+          }
+        }
+      },
     },
-  },
-};
+  };
+}
 
 function translateImport(
   importDecl: t.NodePath<t.ImportDeclaration>,
+  filename: string,
   filter: undefined | ((v: string) => boolean),
 ) {
   // Skip side-effect only, relative, and marko imports
@@ -65,10 +79,7 @@ function translateImport(
     !importDecl.node.specifiers.length ||
     /\.(?:mjs|marko)$|\?/.test(importDecl.node.source.value) ||
     filter?.(importDecl.node.source.value) === false ||
-    !isCJSModule(
-      importDecl.node.source.value,
-      (importDecl.hub as any).file.opts.filename,
-    )
+    !isCJSModule(importDecl.node.source.value, filename)
   ) {
     return;
   }
