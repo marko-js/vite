@@ -44,23 +44,19 @@ src/linked.marko: "color: tan" → "color: blue"
 # HMR 4 (Reload)
 src/index.js: "\"./linked.marko\"" → "\"linked\""
 
-(no change)
+```diff
+-  class="_tip_4pup2_1"
++  class="_tip_19tgz_1"
+
+```
 
 # HMR 5 (Reload)
 src/linked.marko: "color: blue" → "color: green"
 
-```diff
--  class="_tip_4pup2_1"
-+  class="_tip_1rjyv_1"
-
-```
+(no change)
 
 # HMR 6 (Reload)
 src/marko.json: "{}" → "{ }"
 
-```diff
--  class="_tip_1rjyv_1"
-+  class="_tip_19tgz_1"
-
-```
+(no change)
 

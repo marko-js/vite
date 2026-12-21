@@ -1,48 +1,18 @@
-import * as compiler from "@marko/compiler";
-
 import { getPreventFOUCParts } from "./manifest-generator";
 
 /**
- * Integration with the Marko compiler's built-in asset orchestration
- * (the `linkAssets`/`entry` compiler options added alongside the `version`
- * and `getRuntimeVersion` compiler exports).
+ * The `linkAssets` module a linked build gives the Marko compiler (the
+ * `linkAssets` option and `server`/`load` entries of `@marko/compiler/core`).
  *
- * When the resolved translator supports it, the compiler takes over the
- * work this plugin previously did by hand: it generates the server entry
+ * The compiler orchestrates a page's assets: it generates the server entry
  * wrapper (`withPageAssets`), flushes assets before `</head>`, and reports
- * page/lazy-load entry points through `linkAssets.onAsset`. This plugin
- * then only needs to provide the `linkAssets.runtime` module (the `flush`
- * implementation below) and map asset ids to built/served assets.
- *
- * Everything specific to the new API lives in this module so that once the
- * legacy asset orchestration (render-assets-runtime, render-assets-transform,
- * server-entry-template and the related branches in index.ts) is removed,
- * the seams are easy to find.
+ * page/lazy-load entry points in a compile's `entries`. This plugin only
+ * provides the module it flushes them with (the `flush` implementation below)
+ * and maps asset ids to the assets Vite built or serves (see
+ * `manifest-generator`).
  */
 
-// Minimum runtime versions with reliable `linkAssets`/`entry` support. The class
-// runtime's `withPageAssets` applies a configured `runtimeId` only from 5.39.14.
-const minRuntimeVersions: Record<number, readonly [number, number, number]> = {
-  5: [5, 39, 14],
-  6: [6, 1, 4],
-};
-
 export const linkAssetsRuntimeId = "\0marko-link-assets.mjs";
-
-export function supportsLinkAssets(translator?: string): boolean {
-  // Both exports were added in the same release as the `linkAssets` option
-  // (@marko/compiler@5.39.64), so their absence at runtime means the
-  // installed compiler is too old (the peer range allows older compilers).
-  const { version, getRuntimeVersion } = compiler as Partial<typeof compiler>;
-  if (!version || !getRuntimeVersion) return false;
-
-  const [major = 0, minor = 0, patch = 0] = getRuntimeVersion(translator)
-    .split(".")
-    .map((part) => parseInt(part, 10));
-  const min = minRuntimeVersions[major];
-  if (!min) return major > 6;
-  return minor > min[1] || (minor === min[1] && patch >= min[2]);
-}
 
 /**
  * Builds the code injected into a compiled module to register the dev asset

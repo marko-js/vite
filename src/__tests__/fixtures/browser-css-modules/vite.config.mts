@@ -9,7 +9,7 @@ export default defineConfig({
     alias: { linked: path.join(import.meta.dirname, "src/linked.marko") },
   },
   optimizeDeps: { include: ["linked"] },
-  css: { devSourcemap: true },
+  dev: { sourcemap: { css: true } },
   plugins: [
     {
       name: "check-style-sources",

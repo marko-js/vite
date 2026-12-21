@@ -35,6 +35,8 @@ A Marko plugin for [Vite](https://vitejs.dev/).
 
 # Installation
 
+Use Vite 8.4.5 or later in the 8.x line, `@marko/compiler` 5.46 or later, and Marko 5.44+ or 6.6+.
+
 ```console
 npm install @marko/vite
 ```
@@ -70,60 +72,46 @@ As an example, with the following template, the `logo.svg` will be imported and 
 
 Most common image, media, and font filetypes are transformed automatically but some file types such as `.js` and `.css` files will not be. Generally these should be imported directly and not rendered as markup. To force the transformation of a path, add `?url` to it. You can see the list of elements and their attributes which are processed [here](./src/relative-assets-transform.ts).
 
-# Linked Mode
+# Linking server pages to browser assets
 
-By default this plugin operates in `linked` mode (you can disabled this by passing [`linked: false` as an option](#options.linked)). In `linked` mode the plugin automatically discovers all of the entry `.marko` files while compiling the server, and tells `Vite` which modules to load in the browser.
+Use `vite build --app` or call `createBuilder(config)` and then `builder.buildApp()`. Marko discovers pages imported by the server, adds their browser entries to Vite’s `client` build and injects the scripts and styles each page needs. Custom app builders should build the servers that render pages before the client.
 
-With this you _do not_ create `.html` files for `Vite`, it's Marko all the way down!
-Scripts, styles and other content that _would have_ been injected into the `.html` files is instead automatically injected into your `.marko` templates.
+Your own client inputs keep their names and run independently. If Vite uses the root `index.html` as its default input, Marko keeps it too. Put server-only inputs under `environments.ssr` because the client can inherit top-level build options. A top-level `build.ssr` path is only built for the server. Other browser environments, library builds and single-environment builds such as `vite build`, `vite build --ssr` and Storybook previews compile independently.
 
-In this mode you must use the [Vite SSR API](https://vitejs.dev/guide/ssr.html#setting-up-the-dev-server).
+Use the Vite dev server for live updates to linked pages.
 
-Here's an example using `express`.
+For example, to build a server entry at `src/server.js` and write the linked browser assets to `dist/client`, use the following Vite config.
 
 ```js
-import { createServer } from "vite";
+import marko from "@marko/vite";
+import { defineConfig } from "vite";
 
-const app = express();
-let loadTemplate;
-
-if (process.env.NODE_ENV === "production") {
-  // Use Vite's built asset in prod mode.
-  loadTemplate = () => import("./dist");
-} else {
-  // Hookup the vite dev server.
-  const vite = await createViteServer({
-    server: { middlewareMode: true }
-  });
-
-  app.use(vite.middlewares);
-  loadTemplate = () => vite.ssrLoadModule("./template.marko");
-}
-
-app.get("/", async (req, res) => {
-  const template = (await loadTemplate()).default;
-  // When the template is loaded, it will automaticall have `vite` assets inlined.
-  template.render({ hello: "world" }, res);
-);
-
-app.listen(3000);
-```
-
-> For a more real world setup check out our [vite express](https://github.com/marko-js/examples/tree/master/examples/vite-express) example app.
-
-# Options
-
-### options.babelConfig
-
-You can manually override Marko's Babel configuration by passing a `babelConfig` object to the `@marko/vite` plugin. If no babel configuration is specified, babel related config files will not be considered.
-
-```javascript
-marko({
-  babelConfig: {
-    presets: ["@babel/preset-env"],
+export default defineConfig({
+  plugins: [marko()],
+  environments: {
+    ssr: { input: "src/server.js", build: { outDir: "dist/server" } },
+    client: { build: { outDir: "dist/client" } },
   },
 });
 ```
+
+Import a page template from the server entry and serve `dist/client` as static files. See the [Vite Express example](https://github.com/marko-js/examples/tree/master/examples/vite-express) for a development server using Vite middleware.
+
+## Browser polyfills and setup code
+
+In linked builds, import browser-only side effects directly from the `.marko` template that needs them. Use `client import` so the module only runs in the browser.
+
+```marko
+client import "./polyfills.js";
+```
+
+For app-wide polyfills, put the import in a shared layout. You can group several imports in `polyfills.js`. A side-effect import in `component-browser.js` or a JavaScript helper alone can be removed from the production bundle.
+
+Linked builds follow setup imports and your own client entries through static and dynamic JavaScript imports. At the next template, the same template rules apply. Packages can still declare modules side-effect-free with `sideEffects`.
+
+For finer control, return `true` or `false` for specific modules from `build.rolldownOptions.treeshake.moduleSideEffects`. A plugin that needs to keep a whole module can set `moduleSideEffects: "no-treeshake"`. A hook returning `true` alone can look like Rolldown’s default after another plugin calls `this.resolve()`, so Marko can still prune that module.
+
+# Options
 
 ### options.runtimeId
 
@@ -135,13 +123,19 @@ This plugin exposes a `runtimeId` option produces output that automatically sets
 marko({ runtimeId: "MY_MARKO_RUNTIME_ID" });
 ```
 
-### options.linked
+### options.isEntry
 
-Set this to `false` to opt out of [linked mode](#linked-mode). When this is false, the plugin will only handle resolving and transforming `.marko` files.
+By default, Marko treats a template imported from server JavaScript as a page. Use `isEntry(filename, importer)` to narrow that selection when the server also imports components. The callback receives the resolved template filename and the importing module’s ID. Return `false` to import the template without the page wrapper.
+
+```js
+marko({ isEntry: (filename) => filename.endsWith(".page.marko") });
+```
 
 ### options.basePathVar
 
-Set this to variable/identifier which all asset base paths should be prefixed with. All asset paths used by Vite will either be relative (if possible) or prefixed with this identifier. The identifier must be defined as a string before any other server code executes.
+Set this to the name of a global variable that holds the public URL of the assets directory, including its trailing slash. For a site under `/shop/` using Vite’s default `assetsDir`, use `/shop/assets/`.
+
+If you use a separate asset origin, configure it to allow cross-origin requests for scripts and styles.
 
 First configure `@marko/vite`.
 
@@ -152,9 +146,11 @@ marko({ basePathVar: "__MY_ASSET_BASE_PATH__" });
 Then ensure you set that variable at runtime.
 
 ```js
-globalThis.__MY_ASSET_BASE_PATH__ = getAssetUrl(); // Note this must end with a `/`.
-require("./dist/index.mjs"); // load the built vite app.
+globalThis.__MY_ASSET_BASE_PATH__ = "/shop/assets/";
+await import("./dist/index.mjs");
 ```
+
+Initialize the global before loading the server and its dependencies. In a split ESM build, imported chunks run before the entry body. If an adapter supplies an entry banner, its first static import can load a synchronous initializer. An assignment in the entry body can run too late.
 
 ## Code of Conduct
 

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 
 import { JSDOM } from "jsdom";
 
+import { getDevLoadAssetsManifest, getLinkAssetsRuntime } from "../link-assets";
 import { getPreventFOUCParts } from "../manifest-generator";
-import { getRenderAssetsRuntime } from "../render-assets-runtime";
 
 describe("development preloads", () => {
   const preload = [
@@ -13,20 +13,19 @@ describe("development preloads", () => {
   ];
 
   for (const [name, entry] of Object.entries({
-    linked: { head: getPreventFOUCParts(preload, "page") },
-    runtime: { preload },
+    linked: { block: getPreventFOUCParts(preload, "page") },
+    lazy: getDevLoadAssetsManifest(preload[0]),
   })) {
     it(`reports failed imports and reveals the page (${name})`, async () => {
-      const runtime = getRenderAssetsRuntime({ isBuild: false }).replace(
+      const runtime = getLinkAssetsRuntime({ isBuild: false }).replace(
         "import.meta.env.BASE_URL",
         '""',
       );
-      const { addAssets } = await import(
+      const { register, flush } = await import(
         `data:text/javascript,${encodeURIComponent(runtime)}`
       );
-      const globals = {} as { ___viteRenderAssets(slot: string): string };
-      addAssets(globals, [entry]);
-      const document = JSDOM.fragment(globals.___viteRenderAssets("head"));
+      register("page", entry);
+      const document = JSDOM.fragment(flush({}, "block", "page"));
       const script = document.querySelector("script")!;
       const errors: string[] = [];
       const run = new Function(
@@ -36,7 +35,10 @@ describe("development preloads", () => {
       );
       await run(document, (error: Error) => errors.push(error.message));
 
-      assert.deepEqual(errors, ["first", "second"]);
+      assert.deepEqual(
+        errors,
+        name === "linked" ? ["first", "second"] : ["first"],
+      );
       assert.equal(document.querySelector("[marko-vite-preload]"), null);
     });
   }

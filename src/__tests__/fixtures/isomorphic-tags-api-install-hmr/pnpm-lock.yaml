@@ -1,0 +1,8 @@
+lockfileVersion: "9.0"
+
+importers:
+  .:
+    dependencies:
+      test-package:
+        specifier: ^1.0.0
+        version: 1.0.0

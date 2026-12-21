@@ -10,7 +10,7 @@ import net from "net";
 import path from "path";
 import url from "url";
 import { stripVTControlCharacters } from "util";
-import type { DevEnvironment, Rollup } from "vite";
+import type { DevEnvironment, Plugin, Rolldown, Rollup } from "vite";
 
 import markoPlugin, { type Options } from "..";
 import { type Browser, fromURL } from "./utils/create-browser";
@@ -26,15 +26,30 @@ declare global {
 }
 
 type Step = () => Promise<unknown> | unknown;
-// A `null` find creates the file, which is removed after the test.
-type HMRChange = [file: string, find: string | null, replace: string];
-type HMRStep = { changes: HMRChange[]; steps?: Step | Step[] };
+// A `null` find creates the file, which is removed after the test; a `null`
+// replace removes it, restored after the test if the fixture has it.
+type HMRChange = [file: string, find: string | null, replace: string | null];
+type HMRStep = {
+  changes: HMRChange[];
+  steps?: Step | Step[];
+  /** Opens the page again after the change, as a user would when nothing updates it. */
+  reload?: true;
+  /** Restarts the server after the change (`server.restart()`), then opens the page again. */
+  restart?: true;
+};
 
 interface FixtureConfig {
   ssr: boolean;
   steps?: Step | Step[];
   afterDev?: Step;
   hmr?: HMRStep[];
+  /** Lists the fixture modules each `hmr` change transforms again. */
+  logTransforms?: true;
+  /**
+   * Changes made under `vite build --watch`, each snapshot once rebuilt (no
+   * `ssr`); with `error`, the first build is the one that fails.
+   */
+  watch?: HMRStep[];
   options?: Options;
   env?: Record<string, string>;
   /** The fixture fails to compile: snapshot the error Vite prints instead of a page. */
@@ -89,6 +104,9 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
     if (config.error) {
       it("dev", () => snapDevError(dir, config));
       it("build", () => snapBuildError(dir, config));
+      if (config.watch) {
+        it("build (watch)", () => testBuildWatch(dir, config));
+      }
       return;
     }
 
@@ -96,43 +114,35 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
 
     if (config.ssr) {
       it("dev", async () => {
-        const server = (
-          await import(url.pathToFileURL(path.join(dir, "dev-server.mjs")).href)
-        ).default.listen(0) as http.Server;
+        const { default: middleware, devServer } = await import(
+          url.pathToFileURL(path.join(dir, "dev-server.mjs")).href
+        );
+        const server = middleware.listen(0) as http.Server;
         try {
           await once(server, "listening");
           await testPage(dir, steps, getPort(server));
         } finally {
           server.close();
+          await devServer.close();
         }
       });
 
       it("build", async () => {
-        await vite.build({
+        const builder = await vite.createBuilder({
           root: dir,
           logLevel: "error",
           plugins: [markoPlugin(config.options)],
-          build: {
-            write: true,
-            minify: false,
-            assetsInlineLimit: 0,
-            emptyOutDir: false, // Avoid server / client deleting files from each other.
-            ssr: path.join(dir, "src/index.js"),
-            rolldownOptions: { output: { entryFileNames: "[name].mjs" } },
+          build: { minify: false, assetsInlineLimit: 0, emptyOutDir: false },
+          environments: {
+            ssr: {
+              build: {
+                ssr: path.join(dir, "src/index.js"),
+                rolldownOptions: { output: { entryFileNames: "[name].mjs" } },
+              },
+            },
           },
         });
-
-        await vite.build({
-          root: dir,
-          logLevel: "error",
-          plugins: [markoPlugin(config.options)],
-          build: {
-            write: true,
-            minify: false,
-            assetsInlineLimit: 0,
-            emptyOutDir: false, // Avoid server / client deleting files from each other.
-          },
-        });
+        await builder.buildApp();
 
         const server = (
           await import(url.pathToFileURL(path.join(dir, "server.mjs")).href)
@@ -155,6 +165,7 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
       it("dev", async () => {
         const devServer = await vite.createServer({
           root: dir,
+          cacheDir: "node_modules/.vite",
           server: {
             port: 0,
             hmr: false,
@@ -162,7 +173,7 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
           },
           logLevel: "error",
           optimizeDeps: { force: true },
-          plugins: [markoPlugin({ ...config.options, linked: false })],
+          plugins: [markoPlugin(config.options)],
         });
 
         try {
@@ -178,7 +189,7 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
         await vite.build({
           root: dir,
           logLevel: "error",
-          plugins: [markoPlugin({ ...config.options, linked: false })],
+          plugins: [markoPlugin(config.options)],
           build: {
             write: true,
             minify: false,
@@ -211,6 +222,12 @@ for (const fixture of fs.readdirSync(FIXTURES)) {
           await testHMR(dir, config);
         });
       }
+
+      if (config.watch) {
+        it("build (watch)", async () => {
+          await testBuildWatch(dir, config);
+        });
+      }
     }
   });
 }
@@ -221,7 +238,7 @@ async function snapDevError(dir: string, config: FixtureConfig) {
     logLevel: "silent",
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
-    plugins: [markoPlugin(getErrorOptions(config))],
+    plugins: [markoPlugin(config.options)],
   });
 
   try {
@@ -245,7 +262,7 @@ async function snapBuildError(dir: string, config: FixtureConfig) {
     vite.build({
       root: dir,
       logLevel: "silent",
-      plugins: [markoPlugin(getErrorOptions(config))],
+      plugins: [markoPlugin(config.options)],
       build: {
         write: false,
         ssr: config.ssr ? path.join(dir, "src/index.js") : undefined,
@@ -254,10 +271,6 @@ async function snapBuildError(dir: string, config: FixtureConfig) {
   );
   // Rolldown's message is its whole report: id, position, message and frame.
   await snap(errorSnapshot(dir, error.message), { ext: ".md", dir });
-}
-
-function getErrorOptions(config: FixtureConfig): Options | undefined {
-  return config.ssr ? config.options : { ...config.options, linked: false };
 }
 
 async function getRejection(promise: Promise<unknown>) {
@@ -297,19 +310,19 @@ function errorSnapshot(dir: string, message: string) {
 
 async function testHMR(dir: string, config: FixtureConfig) {
   const hmrSteps = config.hmr!;
-  const originalFiles = new Map<string, string>();
-  const createdFiles: string[] = [];
+  const changedFiles: ChangedFiles = { original: new Map(), created: [] };
+  const transformed = new Set<string>();
 
   const devServer = await vite.createServer({
     root: dir,
     mode: "development",
+    cacheDir: "node_modules/.vite-hmr",
     appType: config.ssr ? "custom" : "spa",
     logLevel: "error",
     plugins: [
-      markoPlugin(
-        config.ssr ? config.options : { ...config.options, linked: false },
-      ),
+      markoPlugin(config.options),
       injectHmrEventsPlugin(),
+      config.logTransforms && logTransformsPlugin(dir, transformed),
     ],
     optimizeDeps: { force: true },
     server: {
@@ -324,7 +337,9 @@ async function testHMR(dir: string, config: FixtureConfig) {
     },
   });
 
-  if (config.ssr) {
+  // A restart replaces the server's middlewares, so it is added again.
+  const useSSRHandler = () => {
+    if (!config.ssr) return;
     devServer.middlewares.use(async (req, res, next) => {
       try {
         const { handler } = await devServer.ssrLoadModule(
@@ -336,11 +351,12 @@ async function testHMR(dir: string, config: FixtureConfig) {
         return next(err);
       }
     });
-  }
+  };
+  useSSRHandler();
 
   try {
     await devServer.listen();
-    const port = getPort(devServer.httpServer!);
+    let port = getPort(devServer.httpServer!);
     await openPage(port);
 
     let snapshot = "";
@@ -367,81 +383,102 @@ async function testHMR(dir: string, config: FixtureConfig) {
     let prevReloadCount = browser.reloadCount;
 
     for (const [hmrIdx, hmrStep] of hmrSteps.entries()) {
-      for (const [file, find, replace] of hmrStep.changes) {
-        const filePath = path.join(dir, file);
-        if (find === null) {
-          // Written in a folder the watcher ignores, then moved into place, so
-          // the watcher sees one add rather than an add and a change.
-          const tmpPath = path.join(dir, "__snapshots__", path.basename(file));
-          fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
-          fs.writeFileSync(tmpPath, replace);
-          fs.renameSync(tmpPath, filePath);
-          createdFiles.push(filePath);
-          continue;
-        }
-        if (!originalFiles.has(filePath)) {
-          originalFiles.set(filePath, fs.readFileSync(filePath, "utf8"));
-        }
-        const content = fs.readFileSync(filePath, "utf8");
-        const newContent = content.replace(find, replace);
-        if (newContent === content) {
-          throw new Error(
-            `HMR change failed: could not find ${JSON.stringify(find)} in ${file}`,
-          );
-        }
-        fs.writeFileSync(filePath, newContent);
-      }
+      const pageBefore = getPageError(dir) ?? getRawHTML();
+      transformed.clear();
+      applyChanges(dir, hmrStep.changes, changedFiles);
+      let hmrReloads = 0;
 
-      await Promise.any([
-        // If the client entry hasn't installed __nextHmr, never settle so the
-        // waitFor below is the only signal (Promise.any would otherwise treat
-        // undefined as an immediately fulfilled value).
-        browser.window.__nextHmr ?? new Promise<never>(() => {}),
-        waitFor(
-          () =>
-            getRawHTML() !== prevRawHtml ||
-            browser.reloadCount !== prevReloadCount,
-        ),
-      ]);
+      if (hmrStep.restart) {
+        // Closed first so its Vite client does not reload it on the restart.
+        globalThis.browser?.window.close();
+        await devServer.restart();
+        useSSRHandler();
+        port = getPort(devServer.httpServer!);
+        await openPage(port, true);
+      } else if (hmrStep.reload) {
+        // Nothing tells the page, so it is opened again until the server
+        // renders something else, as a user would refresh it.
+        for (const deadline = Date.now() + 5000; ;) {
+          await sleep(100);
+          try {
+            await openPage(port, true);
+          } catch (err) {
+            // Opened while the server took the change in, eg rendered before
+            // it and then failed a module it compiles after.
+            if (Date.now() < deadline) continue;
+            throw err;
+          }
+          if (
+            (getPageError(dir) ?? getRawHTML()) !== pageBefore ||
+            Date.now() >= deadline
+          ) {
+            break;
+          }
+        }
+      } else {
+        await Promise.any([
+          // If the client entry hasn't installed __nextHmr, never settle so the
+          // waitFor below is the only signal (Promise.any would otherwise treat
+          // undefined as an immediately fulfilled value).
+          browser.window.__nextHmr ?? new Promise<never>(() => {}),
+          waitFor(
+            () =>
+              getRawHTML() !== prevRawHtml ||
+              browser.reloadCount !== prevReloadCount,
+          ),
+        ]);
 
-      // Vite debounces full-page reloads by 20ms after vite:afterUpdate.
-      // Sleep longer than the debounce before reading reloadCount.
-      await sleep(50);
-      await browser.drain();
+        // Vite debounces full-page reloads by 20ms after vite:afterUpdate.
+        // Sleep longer than the debounce before reading reloadCount.
+        await sleep(50);
+        await browser.drain();
 
-      const hmrReloads = browser.reloadCount - prevReloadCount;
-      if (hmrReloads) {
-        // JSDOM can't navigate, so simulate the reload by re-opening the page
-        // to capture the freshly server-rendered result.
-        await openPage(port);
+        hmrReloads = browser.reloadCount - prevReloadCount;
+        if (hmrReloads) {
+          // JSDOM can't navigate, so simulate the reload by re-opening the page
+          // to capture the freshly server-rendered result.
+          await openPage(port, true);
+        }
       }
       prevReloadCount = browser.reloadCount;
 
-      const hmrHtml = getHTML();
-      const changesDesc = hmrStep.changes
-        .map(([file, find, replace]) =>
-          find === null
-            ? `${file}: created with ${JSON.stringify(replace)}`
-            : `${file}: ${JSON.stringify(find)} → ${JSON.stringify(replace)}`,
-        )
-        .join("\n");
-
       snapshot += `# HMR ${hmrIdx}`;
 
-      if (hmrReloads) {
+      if (hmrStep.restart) {
+        snapshot += ` (Restarted)`;
+      } else if (hmrStep.reload) {
+        snapshot += ` (Reopened)`;
+      } else if (hmrReloads) {
         snapshot += ` (Reload${hmrReloads > 1 ? ` x${hmrReloads}` : ""})`;
       } else {
         snapshot += ` (No Reload)`;
       }
 
-      snapshot += `\n${changesDesc}\n\n`;
+      snapshot += `\n${describeChanges(hmrStep.changes)}\n\n`;
 
-      if (hmrHtml !== prevHtml) {
-        snapshot += htmlSnapshot(hmrHtml, prevHtml);
-        prevHtml = hmrHtml;
+      if (config.logTransforms) {
+        snapshot += transformed.size
+          ? `Transformed:\n${[...transformed]
+              .sort()
+              .map((id) => `- ${id}\n`)
+              .join("")}\n`
+          : `Transformed: nothing\n\n`;
+      }
+
+      const hmrError = getPageError(dir);
+      if (hmrError) {
+        snapshot += `${hmrError}\n`;
+        prevHtml = undefined;
         prevRawHtml = getRawHTML();
       } else {
-        snapshot += `(no change)\n\n`;
+        const hmrHtml = getHTML();
+        if (hmrHtml !== prevHtml) {
+          snapshot += htmlSnapshot(hmrHtml, prevHtml);
+          prevHtml = hmrHtml;
+          prevRawHtml = getRawHTML();
+        } else {
+          snapshot += `(no change)\n\n`;
+        }
       }
 
       for (const [i, step] of toSteps(hmrStep.steps).entries()) {
@@ -462,14 +499,188 @@ async function testHMR(dir: string, config: FixtureConfig) {
     // polling (which assumes a restarting dev server) can't keep running
     // against the closed port.
     globalThis.browser?.window.close();
-    for (const [filePath, content] of originalFiles) {
-      fs.writeFileSync(filePath, content);
-    }
-    for (const filePath of createdFiles) {
-      fs.rmSync(filePath, { force: true });
-    }
+    restoreFiles(changedFiles);
     await devServer.close();
   }
+}
+
+async function testBuildWatch(dir: string, config: FixtureConfig) {
+  const changedFiles: ChangedFiles = { original: new Map(), created: [] };
+  let nextBuild!: (error?: Error) => void;
+  let built = new Promise<Error | void>((resolve) => (nextBuild = resolve));
+  const watcher = (await vite.build({
+    root: dir,
+    logLevel: "silent",
+    plugins: [markoPlugin(config.options)],
+    build: { watch: {}, write: true, minify: false },
+  })) as Rolldown.RolldownWatcher;
+  watcher.on("event", (event) => {
+    if (event.code === "BUNDLE_END") {
+      event.result.close();
+      nextBuild();
+    } else if (event.code === "ERROR") {
+      event.result?.close();
+      nextBuild(event.error);
+    }
+  });
+
+  const previewServer = await vite.preview({
+    root: dir,
+    logLevel: "silent",
+    preview: { port: 0 },
+  });
+
+  try {
+    const initialError = await built;
+    if (initialError && !config.error) throw initialError;
+    const port = getPort(previewServer.httpServer);
+    let snapshot: string;
+    let prevHtml: string | undefined;
+    if (initialError) {
+      snapshot = `# Loading (Build Failed)\n\n${errorSnapshot(dir, initialError.message)}\n`;
+    } else {
+      await openPage(port);
+      prevHtml = getHTML();
+      snapshot = `# Loading\n\n${htmlSnapshot(prevHtml)}`;
+    }
+
+    for (const [i, watchStep] of config.watch!.entries()) {
+      built = new Promise((resolve) => (nextBuild = resolve));
+      applyChanges(dir, watchStep.changes, changedFiles);
+      const error = await Promise.race([
+        built,
+        sleep(5000).then(() => false as const),
+      ]);
+      snapshot += `# Change ${i} (${error === false ? "No Rebuild" : error ? "Build Failed" : "Rebuilt"})\n${describeChanges(watchStep.changes)}\n\n`;
+
+      if (error) {
+        snapshot += errorSnapshot(dir, error.message) + "\n";
+        prevHtml = undefined;
+        continue;
+      }
+
+      await openPage(port);
+      const html = getHTML();
+      snapshot +=
+        html === prevHtml ? `(no change)\n\n` : htmlSnapshot(html, prevHtml);
+      prevHtml = html;
+
+      for (const [j, step] of toSteps(watchStep.steps).entries()) {
+        snapshot += `# Change ${i} Step ${j}\n${getStepString(step)}\n\n`;
+        await step();
+        await browser.drain();
+        const stepHtml = getHTML();
+        if (stepHtml === prevHtml) continue;
+        snapshot += htmlSnapshot(stepHtml, prevHtml);
+        prevHtml = stepHtml;
+      }
+    }
+
+    await snap(snapshot, { ext: ".md", dir });
+  } finally {
+    globalThis.browser?.window.close();
+    restoreFiles(changedFiles);
+    await watcher.close();
+    await previewServer.close();
+  }
+}
+
+interface ChangedFiles {
+  /** Each fixture file changed or removed, as the fixture has it. */
+  original: Map<string, string>;
+  /** Each file created that the fixture does not have. */
+  created: string[];
+}
+
+function applyChanges(
+  dir: string,
+  changes: HMRChange[],
+  changedFiles: ChangedFiles,
+) {
+  for (const [file, find, replace] of changes) {
+    const filePath = path.join(dir, file);
+    const { original, created } = changedFiles;
+    const isNew = created.includes(filePath);
+    if (!isNew && !original.has(filePath) && fs.existsSync(filePath)) {
+      original.set(filePath, fs.readFileSync(filePath, "utf8"));
+    }
+
+    if (replace === null) {
+      fs.rmSync(filePath);
+    } else if (find === null) {
+      // Written in a folder the watcher ignores, then moved into place, so
+      // the watcher sees one add rather than an add and a change.
+      const tmpPath = path.join(dir, "__snapshots__", path.basename(file));
+      fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
+      fs.writeFileSync(tmpPath, replace);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.renameSync(tmpPath, filePath);
+      if (!isNew && !original.has(filePath)) created.push(filePath);
+    } else {
+      const content = fs.readFileSync(filePath, "utf8");
+      const newContent = content.replace(find, replace);
+      if (newContent === content) {
+        throw new Error(
+          `HMR change failed: could not find ${JSON.stringify(find)} in ${file}`,
+        );
+      }
+      fs.writeFileSync(filePath, newContent);
+    }
+  }
+}
+
+function restoreFiles({ original, created }: ChangedFiles) {
+  for (const [filePath, content] of original) {
+    fs.writeFileSync(filePath, content);
+  }
+  for (const filePath of created) {
+    fs.rmSync(filePath, { force: true });
+  }
+}
+
+function describeChanges(changes: HMRChange[]) {
+  return changes
+    .map(([file, find, replace]) =>
+      replace === null
+        ? `${file}: removed`
+        : find === null
+          ? `${file}: created with ${JSON.stringify(replace)}`
+          : `${file}: ${JSON.stringify(find)} → ${JSON.stringify(replace)}`,
+    )
+    .join("\n");
+}
+
+// Records each fixture module an environment transforms, by path (not one
+// whose transform throws, which never reaches this plugin).
+function logTransformsPlugin(dir: string, transformed: Set<string>): Plugin {
+  const src = path.join(dir, "src") + path.sep;
+  return {
+    name: "log-transforms",
+    enforce: "post",
+    transform(_code, id) {
+      const file = path.normalize(id.replace(/\?.*$/, ""));
+      if (file.startsWith(src)) {
+        transformed.add(
+          `${this.environment.name}: ${path.relative(dir, file).replaceAll(path.sep, "/")}`,
+        );
+      }
+    },
+  };
+}
+
+// The error the page shows, when it is the error page of the test server.
+function getPageError(dir: string) {
+  const { document } = browser.window;
+  if (document.title !== "Error") return;
+  const pre = document.querySelector("pre");
+  return errorSnapshot(
+    dir,
+    pre
+      ? JSDOM.fragment(
+          pre.innerHTML.replace(/<br>/g, "\n"),
+        ).textContent!.replaceAll("\u00a0", " ")
+      : "",
+  );
 }
 
 async function testPage(dir: string, steps: Step[], port: number) {
@@ -502,7 +713,8 @@ async function testPage(dir: string, steps: Step[], port: number) {
   }
 }
 
-async function openPage(port: number): Promise<void> {
+/** Opens the page, which may be Vite's error page when `allowError` is set. */
+async function openPage(port: number, allowError?: boolean): Promise<void> {
   globalThis.browser?.window.close();
   browser = globalThis.browser = await fromURL(`http://localhost:${port}`);
   while (browser.flush()) {
@@ -514,6 +726,7 @@ async function openPage(port: number): Promise<void> {
 
   const { document } = browser.window;
   if (document.title === "Error") {
+    if (allowError) return;
     const pre = document.querySelector("pre");
     const error = new Error("Error in response");
     if (pre) {

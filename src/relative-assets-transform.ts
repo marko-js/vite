@@ -1,4 +1,4 @@
-import type { types } from "@marko/compiler";
+import type * as types from "@marko/compiler/types";
 const attrSrc = new Set(["src"]);
 const attrHref = new Set(["href"]);
 const assetAttrsByTag = new Map([

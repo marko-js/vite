@@ -1,4 +1,4 @@
-import { types as t } from "@marko/compiler";
+import * as t from "@marko/compiler/types";
 import glob from "fast-glob";
 import path from "path";
 import { relativeImportPath } from "relative-import-path";

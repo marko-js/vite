@@ -1,0 +1,14 @@
+<layout>
+  <div#app>
+    <let/show=false>
+    <div#server>
+      <child-tag name="Server"/>
+    </div>
+    <button#toggle onClick() { show = !show }>Toggle</button>
+    <div#client>
+      <if=show>
+        <child-tag name="Client"/>
+      </if>
+    </div>
+  </div>
+</layout>

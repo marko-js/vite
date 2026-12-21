@@ -1,5 +1,5 @@
-import { ElementType } from "domelementtype";
 import type { Comment, Element, Node, Text } from "domhandler";
+import { ElementType } from "htmlparser2";
 
 export enum InjectType {
   AssetAttrs = 0,

@@ -1,3 +1,4 @@
+import type { Lookup } from "@marko/compiler/project";
 import fs from "fs";
 import path from "path";
 import { resolveSync } from "resolve-sync";
@@ -6,6 +7,11 @@ const moduleNameReg = /^(?:@[^/\\]+[/\\])?[^/\\]+/;
 const modulePathReg =
   /^.*[/\\]node_modules[/\\]((?:@[^/\\]+[/\\])?[^/\\]+[/\\])/;
 const cjsModuleLookup = new Map<string, boolean>();
+
+export function resolveTag(lookup: Lookup, name: string) {
+  const tag = lookup.get(name);
+  return tag && (tag.template || tag.renderer);
+}
 
 export function isCJSModule(id: string, fromFile: string): boolean {
   if (/\.cjs$/.test(id)) return true;

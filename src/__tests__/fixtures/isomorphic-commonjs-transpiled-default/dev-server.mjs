@@ -11,8 +11,9 @@ const markoPlugin = createRequire(import.meta.url)("../../..").default;
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 
-const devServer = await createServer({
+export const devServer = await createServer({
   root: __dirname,
+  cacheDir: "node_modules/.vite",
   appType: "custom",
   logLevel: "warn",
   plugins: [markoPlugin()],

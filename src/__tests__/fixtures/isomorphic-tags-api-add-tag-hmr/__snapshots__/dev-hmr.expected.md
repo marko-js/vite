@@ -17,3 +17,14 @@ src/tags/aside.marko: created with "<span>Custom tag</span>\n"
 </span>
 ```
 
+# HMR 1 (Reload)
+src/tags/aside.marko: removed
+
+```diff
+-<span>
+  Custom tag
+</span>+<aside>
+  Native element
+</aside>
+```
+
