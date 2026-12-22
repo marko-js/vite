@@ -719,44 +719,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
                 : `${config.build?.assetsDir?.replace(/[/\\]$/, "") ?? "assets"}/_[hash].js`,
             };
           }
-
-          if (linked && !isSSR) {
-            // Marko is the only source of side effects: default every module to
-            // side effect free (kept: `.marko`, assets, and bare imports).
-            // That a side effect has to originate from a Marko file is the
-            // policy, not a gap: a bare `import "x"` counts when a `.marko`
-            // file writes it, and one written in a plain `.js` module does not.
-            // Only safe when linked, ie when this plugin owns the client build
-            // and its entries are Marko pages. Unlinked consumers (Storybook,
-            // vitest) hand Vite entries of their own whose modules run for
-            // their side effects, so there the default policy has to stand.
-            const treeshake = config.build.rolldownOptions.treeshake;
-            const userModuleSideEffects =
-              treeshake && typeof treeshake === "object"
-                ? treeshake.moduleSideEffects
-                : undefined;
-            // Only compose when we can defer to the user's value (a function or
-            // nothing); leave an explicit array/string/"no-external" untouched.
-            if (
-              treeshake !== false &&
-              (userModuleSideEffects == null ||
-                typeof userModuleSideEffects === "function")
-            ) {
-              config.build.rolldownOptions.treeshake = {
-                ...(typeof treeshake === "object" ? treeshake : undefined),
-                moduleSideEffects: (id, external) => {
-                  const userValue = userModuleSideEffects?.(id, external);
-                  if (userValue != null) return userValue;
-                  // Let vite handle externals as it normally would.
-                  if (external) return undefined;
-                  return markoSideEffectImportIds.has(id) ||
-                    isSideEffectFile(cleanUrl(id))
-                    ? undefined
-                    : false;
-                },
-              };
-            }
-          }
         } else {
           // A live transform can run between the optimizer compiling a
           // template and writing its bundle. Keep its JS and styles together.
@@ -964,11 +926,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
       },
 
       async options(inputOptions) {
-        if (isBuild && this.environment.name !== "ssr") {
-          // Reset the per-build tree-shaking set (eg for `vite build --watch`).
-          markoSideEffectImportIds.clear();
-        }
-
         if (linked && isBuild) {
           if (this.environment.name === "ssr") {
             serverManifest = {
@@ -978,6 +935,38 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               ssrAssetIds: [],
             };
           } else {
+            // Vite can reload the config per environment. Install the policy
+            // on the shared plugin instance that records the bare imports.
+            markoSideEffectImportIds.clear();
+            // Linked builds keep templates, assets and side effects rooted in
+            // a template's bare imports. Other JS imports can be tree-shaken.
+            const treeshake = inputOptions.treeshake;
+            const userModuleSideEffects =
+              treeshake && typeof treeshake === "object"
+                ? treeshake.moduleSideEffects
+                : undefined;
+            // Only compose when we can defer to the user's value (a function or
+            // nothing); leave an explicit array/string/"no-external" untouched.
+            if (
+              treeshake !== false &&
+              (userModuleSideEffects == null ||
+                typeof userModuleSideEffects === "function")
+            ) {
+              inputOptions.treeshake = {
+                ...(typeof treeshake === "object" ? treeshake : undefined),
+                moduleSideEffects: (id, external) => {
+                  const userValue = userModuleSideEffects?.(id, external);
+                  if (userValue != null) return userValue;
+                  // Let vite handle externals as it normally would.
+                  if (external) return undefined;
+                  return markoSideEffectImportIds.has(id) ||
+                    isSideEffectFile(cleanUrl(id))
+                    ? undefined
+                    : false;
+                },
+              };
+            }
+
             if (!isBuildApp && !serverManifest) {
               serverManifest = await store.read().catch(noop);
             }
