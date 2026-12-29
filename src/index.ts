@@ -1390,7 +1390,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
                   let html = chunk.source.toString();
                   let cssLinks = "";
                   for (const cssFileName of loadEntryCss?.get(chunkId) || []) {
-                    cssLinks += `<link rel="stylesheet" href=${JSON.stringify(
+                    cssLinks += `<link rel="stylesheet" crossorigin href=${JSON.stringify(
                       basePathVar
                         ? trimAssetsDir(cssFileName)
                         : basePath + cssFileName,

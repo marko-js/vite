@@ -7,6 +7,7 @@
   Mounted: true Clicks: 0
 </div>
 <link
+  crossorigin=""
   href="/assets/lazy-[hash].css"
   rel="stylesheet"
 />

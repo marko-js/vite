@@ -7,6 +7,7 @@
   Load lazy
 </button>
 <link
+  crossorigin=""
   href="/assets/lazy-[hash].css"
   rel="stylesheet"
 />
