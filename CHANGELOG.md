@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.0.1
+
+### Patch Changes
+
+- [#339](https://github.com/marko-js/vite/pull/339) [`2b56d91`](https://github.com/marko-js/vite/commit/2b56d91937a2551caaf9d16ec7e9b8de126e9283) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Add `crossorigin` to the stylesheet links of `<load>` entries, as Vite does for a page's own. A stylesheet that a page and a `<load>` entry share could be fetched twice from another origin.
+
 ## 7.0.0
 
 ### Major Changes
