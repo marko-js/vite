@@ -17,6 +17,7 @@ import path from "path";
 import { relativeImportPath } from "relative-import-path";
 import type * as vite from "vite";
 import type {} from "vitest/config";
+import type { InlineConfig } from "vitest/node";
 
 import createCjsInteropTranslate, {
   cjsInteropHelpersCode,
@@ -564,7 +565,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         };
         vitest = undefined;
         if (isVitest) {
-          const test = (config.test ??= {});
+          const test: InlineConfig & { benchmarkOnly?: boolean } =
+            (config.test ??= {});
+          // `vitest bench` skips our cache keys (see `configureVitest`), so it
+          // would reuse a template compiled against an old version of its child
+          // tags. Remove once https://github.com/vitest-dev/vitest/issues/12154
+          // is fixed in every Vitest version we support.
+          if (test.benchmarkOnly) test.fsModuleCache = false;
           if (test.browser?.enabled) {
             vitest = await loadVitestIntegration(rootResolveFile);
             if (vitest) {
