@@ -27,11 +27,13 @@ describe("development preloads", () => {
       register("page", entry);
       const document = JSDOM.fragment(flush({}, "block", "page"));
       const script = document.querySelector("script")!;
+      // WebKit can hold an inline module until a streamed page ends.
+      assert.equal(script.type, "");
       const errors: string[] = [];
       const run = new Function(
         "document",
         "reportError",
-        `return (async () => { ${script.textContent} })()`,
+        `return ${script.textContent}`,
       );
       await run(document, (error: Error) => errors.push(error.message));
 

@@ -67,10 +67,11 @@ export function getPreventFOUCParts(preload: string[], scopeId: string) {
   const parts: (string | InjectType)[] = [
     `<style marko-vite-preload="${scope}"`,
     InjectType.AssetAttrs,
-    `>html{visibility:hidden !important}</style><script marko-vite-preload="${scope}" async blocking=render type=module`,
+    `>html{visibility:hidden !important}</style><script marko-vite-preload="${scope}"`,
     InjectType.AssetAttrs,
     // Wait for all styles, but surface client entry failures before revealing the page.
-    ">for(const r of await Promise.allSettled([",
+    // A classic script: WebKit can hold an inline module until a streamed page ends.
+    ">Promise.allSettled([",
   ];
 
   let sep = "";
@@ -84,7 +85,7 @@ export function getPreventFOUCParts(preload: string[], scopeId: string) {
   }
 
   parts.push(
-    `]))if(r.status==='rejected')reportError(r.reason);document.querySelectorAll('[marko-vite-preload="${scope}"]').forEach(el=>el.remove());</script>`,
+    `]).then(results=>{for(const r of results)if(r.status==='rejected')reportError(r.reason);document.querySelectorAll('[marko-vite-preload="${scope}"]').forEach(el=>el.remove())})</script>`,
   );
   return parts;
 }
