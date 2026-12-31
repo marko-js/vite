@@ -1,0 +1,10 @@
+class {
+  onCreate() {
+    this.state = { count: 0 };
+  }
+  increment() {
+    this.state.count++;
+  }
+}
+
+<button on-click("increment")>Count: ${state.count}</button>

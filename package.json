@@ -55,7 +55,7 @@
     "@eslint/js": "^10.0.1",
     "@marko/compiler": "^5.46.0",
     "@marko/fixture-snapshots": "^2.2.1",
-    "@marko/testing-library": "^6.4.2",
+    "@marko/testing-library": "^7.0.0",
     "@types/babel__core": "^7.20.5",
     "@types/jsdom": "^30.0.0",
     "@types/mocha": "^10.0.10",
@@ -68,6 +68,7 @@
     "eslint-formatter-unix": "^9.0.1",
     "eslint-plugin-simple-import-sort": "^14.0.0",
     "globals": "^17.14.0",
+    "happy-dom": "^21.0.4",
     "husky": "^9.1.7",
     "jsdom": "^31.0.1",
     "less": "^4.9.1",
@@ -83,7 +84,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@marko/compiler": "^5.46.0",
