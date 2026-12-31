@@ -51,6 +51,14 @@ export default defineConfig({
 });
 ```
 
+# Vitest
+
+Register `marko()` once in the Vite config Vitest uses. Node tests get the HTML compile. Browser Mode, jsdom and happy-dom tests get the DOM compile. This also works with a custom `--mode`.
+
+In Marko 5, tests of Class components need `environment` set in the config rather than in a `@vitest-environment` comment.
+
+If you install `@marko/vitest`, the plugin registers the Browser Mode commands and middleware that `renderHTML` uses to render imported templates on the server and resume them in the browser.
+
 # Base paths
 
 When deploying an application under a nested public path, use Vite's [`base` option](https://vitejs.dev/config/shared-options.html#base) to specify a path to prefix all assets. This option can also be specified with the `BASE_URL` environment variable.

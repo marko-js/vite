@@ -43,6 +43,12 @@ import { isCJSModule, resolveTag } from "./resolve";
 import createOptimizer from "./rolldown-plugin";
 import { createScanner } from "./scan";
 import { VirtualFiles } from "./virtual-files";
+import {
+  isVitestPlugin,
+  loadVitestIntegration,
+  tagTemplate,
+  type VitestIntegration,
+} from "./vitest";
 
 const quotedTagReg = /["'`]<[^>\s"'`]+>["'`]/;
 
@@ -253,6 +259,9 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   // `isSideEffectFile` adds styles + `.marko`.
   let viteAssetsInclude: (file: string) => boolean = () => false;
   let isTest = false;
+  let isVitest = false;
+  // Set when a Vitest Browser Mode project has `@marko/vitest` installed.
+  let vitest: VitestIntegration | undefined;
   let isBuild = false;
   let devServer: vite.ViteDevServer;
   let installPaths: string[] | undefined;
@@ -401,7 +410,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
       name: "marko-vite:pre",
       enforce: "pre", // Must be pre to allow us to resolve assets before vite.
       sharedDuringBuild: true,
-      configureVitest({ vitest, defineCacheKeyGenerator }) {
+      configureVitest({ vitest, project, defineCacheKeyGenerator }) {
+        // Vitest leaves most packages to Node. In jsdom and happy-dom projects,
+        // let it pick the browser builds of what they load.
+        const test = project.config;
+        if (!test.browser.enabled && test.environment.includes("dom"))
+          test.execArgv = [...test.execArgv, "-C", "browser"];
+
         // Only the root server watches files, even for projects that compile
         // their templates on a separate Vite server.
         if (vitest.config.watch) {
@@ -484,22 +499,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           });
         },
       },
-      config(config, env) {
+      async config(config, env) {
         let optimize = env.mode === "production";
-        isTest = env.mode === "test";
+        // A custom --mode still runs Vitest. process.env.VITEST would also
+        // match ordinary Vite servers a test starts itself.
+        isVitest = !!config.plugins?.some(isVitestPlugin);
+        isTest = isVitest || env.mode === "test";
         isBuild = env.command === "build";
-
-        if (isTest) {
-          // vitest resolves a plain vite config too, which carries no `test`
-          // section, so this cannot assume one is present.
-          const { test } = config;
-          if (test?.environment?.includes("dom")) {
-            config.resolve ??= {};
-            config.resolve.conditions ??= [];
-            config.resolve.conditions.push("browser");
-            (test.execArgv ||= []).push("-C", "browser");
-          }
-        }
 
         if ("MARKO_DEBUG" in process.env) {
           optimize =
@@ -519,7 +525,10 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         }
 
         // As Vite resolves it: `vite build app` gives `config.root` as typed.
-        root = normalizePath(path.resolve(config.root || ""));
+        // Vitest moves it to `test.root` after this hook.
+        root = normalizePath(
+          path.resolve((isVitest && config.test?.root) || config.root || ""),
+        );
         rootResolveFile = path.join(root, "_.js");
         installPaths =
           isBuild || config.server?.watch === null
@@ -553,6 +562,19 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             ],
           ],
         };
+        vitest = undefined;
+        if (isVitest) {
+          const test = (config.test ??= {});
+          if (test.browser?.enabled) {
+            vitest = await loadVitestIntegration(rootResolveFile);
+            if (vitest) {
+              test.browser.commands = {
+                ...vitest.commands,
+                ...test.browser.commands,
+              };
+            }
+          }
+        }
         devEntryFile = normalizePath(path.join(root, "index.html"));
         linkAssetsRuntimeCode = getLinkAssetsRuntime({
           isBuild,
@@ -567,6 +589,14 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
 
         return {
           experimental: basePathVar ? { renderBuiltUrl } : undefined,
+          // Snapshots hide what Marko writes under the runtime id.
+          define:
+            isVitest && runtimeId
+              ? {
+                  "globalThis.__MARKO_VITEST_RUNTIME_ID__":
+                    JSON.stringify(runtimeId),
+                }
+              : undefined,
           // Vite ignores node_modules even for explicitly watched files. Allow
           // only the package manager records that report a finished install.
           server: installPaths
@@ -598,12 +628,26 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           ? config.consumer === "server"
           : name !== "client";
 
+        if (isTest && name === "client") {
+          // Client templates compile to DOM output, so their dependencies need
+          // browser builds. Vitest's jsdom/happy-dom setups give the client node
+          // conditions, in an array it shares with ssr, so add to a copy.
+          const conditions = config.resolve?.conditions;
+          if (conditions && !conditions.includes("browser")) {
+            config.resolve!.conditions = [...conditions, "browser"];
+          }
+        }
+
         const resolve = isSSR ? { noExternal: [/\.marko$/] } : undefined;
         if (!isBuild) {
           return {
             resolve,
             optimizeDeps: {
               extensions: [".marko"],
+              // Browser Mode needs the same Vitest instance as @marko/vitest,
+              // even if discovery misses the package on the first run.
+              exclude:
+                isTest && name === "client" ? ["@marko/vitest"] : undefined,
               entries:
                 isTest || config.optimizeDeps?.entries != null
                   ? undefined
@@ -637,7 +681,8 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           assetsDir = dir && normalizePath(dir).replace(/\/?$/, "/");
         }
         viteAssetsInclude = config.assetsInclude;
-        linkDev = hot && !config.environments.client.build.lib;
+        // Browser tests render pages by their server entries without hot reload.
+        linkDev = !!vitest || (hot && !config.environments.client.build.lib);
         if (!isBuild) {
           compilerOptions.linkAssets = linkDev
             ? linkAssetsRuntimeId
@@ -657,6 +702,9 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               () => devServer?.environments[name]?.depsOptimizer?.metadata,
               scanner.scan,
               onCompiled,
+              vitest && consumer === "client"
+                ? ({ code, api }, id) => tagTemplate(code, api, config.root, id)
+                : undefined,
             );
             optimizers.set(name, optimizer);
             const options = (optimizeDeps.rolldownOptions ??= {});
@@ -699,6 +747,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         }
       },
       configureServer(_server) {
+        vitest?.configureServer(_server);
         devServer = _server;
         clientDepsReady = undefined;
         if (installPaths) devServer.watcher.add(installPaths);
@@ -935,7 +984,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         if (
           info ||
           (ssr &&
-            (linkDev || serverManifest) &&
+            ((linkDev && !isTest) || serverManifest) &&
             importer &&
             importer[0] !== "\0" &&
             normalizePath(importer) !== devEntryFile &&
@@ -1208,6 +1257,11 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             for (const assetId of serverManifest.ssrAssetIds) {
               code += `\nimport "${relativeImportPath(id, assetId)}";`;
             }
+          }
+
+          if (vitest && !isSSR && !info) {
+            const { root } = this.environment.config;
+            code = tagTemplate(code, compiled.api, root, fileName);
           }
 
           if (!isTest && devServer && compiled.api !== "tags") {
