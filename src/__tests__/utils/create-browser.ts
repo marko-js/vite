@@ -273,8 +273,12 @@ export async function fromURL(url: string): Promise<Browser> {
 
         let clone: Node;
         if (isScript(node)) {
-          if (node.type === "module") {
-            // JSDOM doesn't support ES modules, so start loading through
+          if (
+            node.type === "module" ||
+            node.hasAttribute("marko-vite-preload")
+          ) {
+            // JSDOM doesn't support ES modules, or the import() calls in the dev
+            // preload's classic script, so start loading through
             // vm.SourceTextModule (evaluated in document order by settle(),
             // like a browser evaluates module scripts after parsing) and keep
             // an inert copy in the DOM — importNode copies the node without

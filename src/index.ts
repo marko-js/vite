@@ -1226,7 +1226,8 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
 
           return {
             code,
-            map: stripSourceRoot(compiled.map),
+            // A generated entry has no source. A null map would name one.
+            map: stripSourceRoot(compiled.map) ?? { mappings: "" },
             meta: { markoAPI: compiled.api },
           };
         },
