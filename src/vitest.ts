@@ -6,6 +6,12 @@ import type { BrowserCommand } from "vitest/node";
 
 import { normalizePath } from "./normalize-path";
 
+declare module "vitest" {
+  interface ProvidedContext {
+    markoRuntimeId?: string;
+  }
+}
+
 const defaultExport = "\nexport default ";
 
 /** What `@marko/vitest/commands` gives a Browser Mode project. */

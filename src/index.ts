@@ -17,7 +17,7 @@ import path from "path";
 import { relativeImportPath } from "relative-import-path";
 import type * as vite from "vite";
 import type {} from "vitest/config";
-import type { InlineConfig } from "vitest/node";
+import type { InlineConfig, Vitest } from "vitest/node";
 
 import createCjsInteropTranslate, {
   cjsInteropHelpersCode,
@@ -344,6 +344,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   }
 
   let testWatcher: vite.FSWatcher | undefined;
+  let onTestFileChange: Vitest["watcher"]["onFileChange"];
   const tagImporters = new Map<string, Lookup>();
 
   async function invalidate(id: string) {
@@ -357,7 +358,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
       for (const [importer, lookup] of tagImporters) {
         if (lookup !== compiler.project.lookup(path.dirname(importer))) {
           tagImporters.delete(importer);
-          testWatcher.emit("change", importer);
+          onTestFileChange(importer);
         }
       }
     }
@@ -392,7 +393,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           templates.add(template);
         }
       }
-      if (testWatcher && template !== id) testWatcher.emit("change", template);
+      if (testWatcher && template !== id) onTestFileChange(template);
     }
   }
 
@@ -418,10 +419,15 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         if (!test.browser.enabled && test.environment.includes("dom"))
           test.execArgv = [...test.execArgv, "-C", "browser"];
 
+        // `@marko/vitest` snapshots hide what Marko writes under this id.
+        if (runtimeId) project.provide("markoRuntimeId", runtimeId);
+
         // Only the root server watches files, even for projects that compile
-        // their templates on a separate Vite server.
-        if (vitest.config.watch) {
+        // their templates on a separate Vite server. Projects that share a
+        // server each call this hook.
+        if (vitest.config.watch && testWatcher !== vitest.vite.watcher) {
           testWatcher = vitest.vite.watcher;
+          onTestFileChange = vitest.watcher.onFileChange;
           if (testWatcher !== devServer?.watcher) {
             testWatcher.add((installPaths ??= getDevInstallPaths(root)));
           }
@@ -563,25 +569,11 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             ],
           ],
         };
-        vitest = undefined;
-        if (isVitest) {
-          const test: InlineConfig & { benchmarkOnly?: boolean } =
-            (config.test ??= {});
-          // `vitest bench` skips our cache keys (see `configureVitest`), so it
-          // would reuse a template compiled against an old version of its child
-          // tags. Remove once https://github.com/vitest-dev/vitest/issues/12154
-          // is fixed in every Vitest version we support.
-          if (test.benchmarkOnly) test.fsModuleCache = false;
-          if (test.browser?.enabled) {
-            vitest = await loadVitestIntegration(rootResolveFile);
-            if (vitest) {
-              test.browser.commands = {
-                ...vitest.commands,
-                ...test.browser.commands,
-              };
-            }
-          }
-        }
+        const test: (InlineConfig & { benchmarkOnly?: boolean }) | undefined =
+          isVitest ? config.test : undefined;
+        vitest = test?.browser?.enabled
+          ? await loadVitestIntegration(rootResolveFile)
+          : undefined;
         devEntryFile = normalizePath(path.join(root, "index.html"));
         linkAssetsRuntimeCode = getLinkAssetsRuntime({
           isBuild,
@@ -596,14 +588,15 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
 
         return {
           experimental: basePathVar ? { renderBuiltUrl } : undefined,
-          // Snapshots hide what Marko writes under the runtime id.
-          define:
-            isVitest && runtimeId
-              ? {
-                  "globalThis.__MARKO_VITEST_RUNTIME_ID__":
-                    JSON.stringify(runtimeId),
-                }
-              : undefined,
+          test: test && {
+            // `vitest bench` skips our cache keys (see `configureVitest`), so it
+            // would reuse a template compiled against an old version of its
+            // child tags. Remove once
+            // https://github.com/vitest-dev/vitest/issues/12154 is fixed in
+            // every Vitest version we support.
+            fsModuleCache: test.benchmarkOnly ? false : undefined,
+            browser: vitest && { commands: vitest.commands },
+          },
           // Vite ignores node_modules even for explicitly watched files. Allow
           // only the package manager records that report a finished install.
           server: installPaths
@@ -635,17 +628,20 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           ? config.consumer === "server"
           : name !== "client";
 
-        if (isTest && name === "client") {
-          // Client templates compile to DOM output, so their dependencies need
-          // browser builds. Vitest's jsdom/happy-dom setups give the client node
-          // conditions, in an array it shares with ssr, so add to a copy.
-          const conditions = config.resolve?.conditions;
-          if (conditions && !conditions.includes("browser")) {
-            config.resolve!.conditions = [...conditions, "browser"];
-          }
-        }
-
-        const resolve = isSSR ? { noExternal: [/\.marko$/] } : undefined;
+        // Client templates compile to DOM output, so their dependencies need
+        // browser builds. Vitest gives the client node conditions in jsdom and
+        // happy-dom projects.
+        const conditions = config.resolve?.conditions;
+        const resolve: vite.EnvironmentOptions["resolve"] = {
+          noExternal: isSSR ? [/\.marko$/] : undefined,
+          conditions:
+            isTest &&
+            name === "client" &&
+            conditions &&
+            !conditions.includes("browser")
+              ? ["browser"]
+              : undefined,
+        };
         if (!isBuild) {
           return {
             resolve,
