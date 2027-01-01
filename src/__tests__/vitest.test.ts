@@ -68,10 +68,10 @@ describe("vitest", () => {
     }
   }).timeout(60000);
 
-  it("keeps @marko/vitest out of the client's pre-bundling in test mode", async () => {
+  it("recognizes Vitest in a custom mode", async () => {
     const debug = process.env.MARKO_DEBUG;
-    const resolve = (mode: string, plugin?: vite.PluginOption) =>
-      vite.resolveConfig(
+    const scansTemplates = async (mode: string, plugin?: vite.PluginOption) => {
+      const config = await vite.resolveConfig(
         {
           root: path.join(FIXTURES, "dom-environments"),
           configFile: false,
@@ -81,16 +81,13 @@ describe("vitest", () => {
         },
         "serve",
       );
-    const excludes = (config: vite.ResolvedConfig, env: string) =>
-      config.environments[env].optimizeDeps.exclude?.includes("@marko/vitest");
+      return !!config.environments.client.optimizeDeps.entries;
+    };
     try {
-      const test = await resolve("test");
-      assert.ok(excludes(test, "client"));
-      assert.ok(!excludes(test, "ssr"));
-      assert.ok(!excludes(await resolve("development"), "client"));
-      for (const name of ["vitest", "vitest:project"]) {
-        const project = await resolve("staging", [{ name }]);
-        assert.ok(excludes(project, "client"));
+      assert.ok(await scansTemplates("staging"));
+      assert.ok(!(await scansTemplates("test")));
+      for (const name of ["vitest", "vitest:config", "vitest:project"]) {
+        assert.ok(!(await scansTemplates("staging", [{ name }])), name);
       }
     } finally {
       if (debug === undefined) delete process.env.MARKO_DEBUG;
