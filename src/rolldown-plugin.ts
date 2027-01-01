@@ -23,7 +23,6 @@ export default function createOptimizer(
   getMetadata: () => DepOptimizationMetadata | undefined,
   scan: (filename: string, code: string) => string,
   onCompiled: (result: CompileResult) => void,
-  instrument?: (compiled: CompileResult, id: string) => string,
 ) {
   const virtualFiles: Files = new Map();
   const published = new WeakMap<DepOptimizationMetadata, Promise<Files>>();
@@ -138,9 +137,10 @@ export default function createOptimizer(
             virtualFiles.set(optimizerId(file.id), file);
           }
           onCompiled(compiled);
-          const js = instrument?.(compiled, id) ?? compiled.code;
           return {
-            code: nodeModulesReg.test(id) ? js : js + scan(id, code),
+            code: nodeModulesReg.test(id)
+              ? compiled.code
+              : compiled.code + scan(id, code),
             map: compiled.map,
             moduleType: "js",
           };

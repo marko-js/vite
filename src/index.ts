@@ -709,9 +709,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
               () => devServer?.environments[name]?.depsOptimizer?.metadata,
               scanner.scan,
               onCompiled,
-              vitest && consumer === "client"
-                ? ({ code, api }, id) => tagTemplate(code, api, config.root, id)
-                : undefined,
             );
             optimizers.set(name, optimizer);
             const options = (optimizeDeps.rolldownOptions ??= {});
