@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.1.0
+
+### Minor Changes
+
+- [#341](https://github.com/marko-js/vite/pull/341) [`162dfbf`](https://github.com/marko-js/vite/commit/162dfbf39cf423e8c02ea248359adc5fbc9d7c54) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Add the experimental `patches` option, which compiles templates for Marko's persisted pages. While patches are experimental, Marko Run's `patches` option is the supported way to use them. Patches need a Marko release with patch support.
+
 ## 7.0.2
 
 ### Patch Changes
