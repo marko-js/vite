@@ -33,10 +33,7 @@ export async function loadVitestIntegration(
   return (await import(pathToFileURL(file).href)).createIntegration();
 }
 
-/**
- * Tells `renderHTML` which file a browser template came from. The path is part
- * of the module, so a template Vite prebundled on an earlier run still has it.
- */
+/** Tells `renderHTML` which file a browser template came from. */
 export function tagTemplate(
   code: string,
   api: string,

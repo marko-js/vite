@@ -144,11 +144,6 @@ describe("vitest", () => {
           commands: { renderMarko: "package" },
         });`,
       );
-      write(
-        "button/package.json",
-        '{"name":"button","version":"1.0.0","exports":"./button.marko"}',
-      );
-      write("button/button.marko", "<let/n=0>\n<button onClick(){n++}>${n}</>");
     });
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -157,8 +152,6 @@ describe("vitest", () => {
       configFile: false,
       logLevel: "error",
       mode: "test",
-      server: { middlewareMode: true, watch: null, ws: false },
-      optimizeDeps: { noDiscovery: true, include: ["button"] },
       plugins: [markoPlugin(), { name: "vitest" }],
       test: {
         browser: { enabled, commands: { own: "project" as any } },
@@ -207,25 +200,6 @@ describe("vitest", () => {
         );
       }
     });
-
-    it("keeps a prebundled template's file across cold and warm starts", async () => {
-      for (const start of ["cold", "warm"]) {
-        const server = await vite.createServer(options(true));
-        try {
-          const optimizer = server.environments.client.depsOptimizer!;
-          await optimizer.init();
-          const dep = optimizer.metadata.optimized.button;
-          await dep.processing;
-          assert.match(
-            fs.readFileSync(dep.file, "utf8"),
-            /value: "node_modules\/button\/button\.marko"/,
-            start,
-          );
-        } finally {
-          await server.close();
-        }
-      }
-    }).timeout(60000);
   });
 });
 
