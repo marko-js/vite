@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.0.2
+
+### Patch Changes
+
+- [#342](https://github.com/marko-js/vite/pull/342) [`a3949cf`](https://github.com/marko-js/vite/commit/a3949cf741136969d1435f178a1ba223a92cabe7) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Fix jsdom and happy-dom tests in Vitest `projects`, with a `@vitest-environment` comment (except for Class components) and with a custom `--mode`. `vitest bench` no longer renders a template compiled against an older version of its child tags.
+  
+  Show streamed pages in Safari during development. WebKit could hold the script that reveals the page until the response ended. Generated entries also no longer cause warnings about missing source files.
+
 ## 7.0.1
 
 ### Patch Changes
