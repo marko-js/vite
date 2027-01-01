@@ -175,6 +175,34 @@ describe("vitest", () => {
       }
     });
 
+    it("keeps the ssr externals of browser projects", async () => {
+      for (const enabled of [true, false]) {
+        const { environments } = await vite.resolveConfig(
+          {
+            ...options(enabled),
+            environments: { ssr: { resolve: { noExternal: ["button"] } } },
+            plugins: [
+              {
+                name: "vitest",
+                configEnvironment: {
+                  order: "post",
+                  handler(_, config) {
+                    config.resolve!.noExternal = true;
+                  },
+                },
+              },
+              markoPlugin(),
+            ],
+          },
+          "serve",
+        );
+        assert.deepEqual(
+          environments.ssr.resolve.noExternal,
+          enabled ? [/\.marko$/, "button"] : true,
+        );
+      }
+    });
+
     it("keeps a prebundled template's file across cold and warm starts", async () => {
       for (const start of ["cold", "warm"]) {
         const server = await vite.createServer(options(true));
