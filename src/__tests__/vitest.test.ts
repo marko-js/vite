@@ -141,7 +141,7 @@ describe("vitest", () => {
         "@marko/vitest/commands.js",
         `export const createIntegration = () => ({
           configureServer() {},
-          commands: { renderMarko: "package", settleMarko: "package" },
+          commands: { renderMarko: "package" },
         });`,
       );
       write(
@@ -161,7 +161,7 @@ describe("vitest", () => {
       optimizeDeps: { noDiscovery: true, include: ["button"] },
       plugins: [markoPlugin(), { name: "vitest" }],
       test: {
-        browser: { enabled, commands: { settleMarko: "project" as any } },
+        browser: { enabled, commands: { own: "project" as any } },
       },
     });
 
@@ -170,7 +170,7 @@ describe("vitest", () => {
         const { test } = await vite.resolveConfig(options(enabled), "serve");
         assert.deepEqual(test!.browser!.commands, {
           ...(enabled && { renderMarko: "package" }),
-          settleMarko: "project",
+          own: "project",
         });
       }
     });
