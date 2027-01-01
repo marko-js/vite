@@ -263,12 +263,10 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   let isVitest = false;
   // Set when a Vitest Browser Mode project has `@marko/vitest` installed.
   let vitest: VitestIntegration | undefined;
-  let ssrExternals:
-    | Pick<
-        vite.ResolvedEnvironmentOptions["resolve"],
-        "external" | "noExternal"
-      >
-    | undefined;
+  let ssrExternals: Pick<
+    NonNullable<vite.EnvironmentOptions["resolve"]>,
+    "external" | "noExternal"
+  >;
   let isBuild = false;
   let devServer: vite.ViteDevServer;
   let installPaths: string[] | undefined;
@@ -580,7 +578,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         vitest = test?.browser?.enabled
           ? await loadVitestIntegration(rootResolveFile)
           : undefined;
-        ssrExternals = undefined;
         devEntryFile = normalizePath(path.join(root, "index.html"));
         linkAssetsRuntimeCode = getLinkAssetsRuntime({
           isBuild,
@@ -634,14 +631,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         const isSSR = config.consumer
           ? config.consumer === "server"
           : name !== "client";
-
-        if (vitest && name === "ssr") {
-          const { external = [], noExternal = [] } = config.resolve ?? {};
-          ssrExternals = {
-            external,
-            noExternal: noExternal === true || [/\.marko$/, noExternal].flat(),
-          };
-        }
 
         // Client templates compile to DOM output, so their dependencies need
         // browser builds. Vitest gives the client node conditions in jsdom and
@@ -699,11 +688,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           assetsDir = dir && normalizePath(dir).replace(/\/?$/, "/");
         }
         viteAssetsInclude = config.assetsInclude;
-        // `@marko/vitest` runs pages in the `ssr` environment as a dev server
-        // would. Vitest inlines every package there, including CommonJS ones,
-        // for a runner of its own.
-        if (ssrExternals)
-          Object.assign(config.environments.ssr.resolve, ssrExternals);
         // Browser tests render pages by their server entries without hot reload.
         linkDev = !!vitest || (hot && !config.environments.client.build.lib);
         if (!isBuild) {
@@ -1308,6 +1292,31 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             meta: { markoAPI: compiled.api },
           };
         },
+      },
+    },
+    {
+      // `@marko/vitest` renders in the `ssr` environment as a dev server would.
+      // Vitest sets that up for its own module runner, which inlines every
+      // package and can run CommonJS. Vite's runner does neither.
+      name: "marko-vite:vitest",
+      enforce: "pre",
+      apply: "serve",
+      configEnvironment: {
+        order: "post", // After other plugins, but before Vitest's own hook.
+        handler(name, { resolve }) {
+          if (!vitest || name !== "ssr") return;
+          ssrExternals = {
+            external: resolve?.external ?? [],
+            noExternal: resolve?.noExternal ?? [],
+          };
+          return {
+            resolve: { mainFields: ["module"], conditions: ["module"] },
+          };
+        },
+      },
+      configResolved(config) {
+        if (vitest)
+          Object.assign(config.environments.ssr.resolve, ssrExternals);
       },
     },
     {
