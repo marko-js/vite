@@ -632,10 +632,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             resolve,
             optimizeDeps: {
               extensions: [".marko"],
-              // Browser Mode needs the same Vitest instance as @marko/vitest,
-              // even if discovery misses the package on the first run.
-              exclude:
-                isTest && name === "client" ? ["@marko/vitest"] : undefined,
               entries:
                 isTest || config.optimizeDeps?.entries != null
                   ? undefined
