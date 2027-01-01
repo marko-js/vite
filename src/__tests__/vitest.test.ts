@@ -180,7 +180,6 @@ describe("vitest", () => {
         const { environments } = await vite.resolveConfig(
           {
             ...options(enabled),
-            environments: { ssr: { resolve: { noExternal: ["button"] } } },
             plugins: [
               {
                 name: "vitest",
@@ -192,6 +191,12 @@ describe("vitest", () => {
                 },
               },
               markoPlugin(),
+              {
+                name: "other",
+                configEnvironment: () => ({
+                  resolve: { noExternal: ["button"] },
+                }),
+              },
             ],
           },
           "serve",
