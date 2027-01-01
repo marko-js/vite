@@ -44,12 +44,6 @@ import { isCJSModule, resolveTag } from "./resolve";
 import createOptimizer from "./rolldown-plugin";
 import { createScanner } from "./scan";
 import { VirtualFiles } from "./virtual-files";
-import {
-  isVitestPlugin,
-  loadVitestIntegration,
-  tagTemplate,
-  type VitestIntegration,
-} from "./vitest";
 
 const quotedTagReg = /["'`]<[^>\s"'`]+>["'`]/;
 
@@ -261,12 +255,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
   let viteAssetsInclude: (file: string) => boolean = () => false;
   let isTest = false;
   let isVitest = false;
-  // Set when a Vitest Browser Mode project has `@marko/vitest` installed.
-  let vitest: VitestIntegration | undefined;
-  let ssrExternals: Pick<
-    NonNullable<vite.EnvironmentOptions["resolve"]>,
-    "external" | "noExternal"
-  >;
   let isBuild = false;
   let devServer: vite.ViteDevServer;
   let installPaths: string[] | undefined;
@@ -423,9 +411,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         if (!test.browser.enabled && test.environment.includes("dom"))
           test.execArgv = [...test.execArgv, "-C", "browser"];
 
-        // `@marko/vitest` snapshots hide what Marko writes under this id.
-        if (runtimeId) project.provide("markoRuntimeId", runtimeId);
-
         // Only the root server watches files, even for projects that compile
         // their templates on a separate Vite server. Projects that share a
         // server each call this hook.
@@ -510,7 +495,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           });
         },
       },
-      async config(config, env) {
+      config(config, env) {
         let optimize = env.mode === "production";
         // A custom --mode still runs Vitest. process.env.VITEST would also
         // match ordinary Vite servers a test starts itself.
@@ -575,9 +560,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         };
         const test: (InlineConfig & { benchmarkOnly?: boolean }) | undefined =
           isVitest ? config.test : undefined;
-        vitest = test?.browser?.enabled
-          ? await loadVitestIntegration(rootResolveFile)
-          : undefined;
         devEntryFile = normalizePath(path.join(root, "index.html"));
         linkAssetsRuntimeCode = getLinkAssetsRuntime({
           isBuild,
@@ -599,7 +581,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             // https://github.com/vitest-dev/vitest/issues/12154 is fixed in
             // every Vitest version we support.
             fsModuleCache: test.benchmarkOnly ? false : undefined,
-            browser: vitest && { commands: vitest.commands },
           },
           // Vite ignores node_modules even for explicitly watched files. Allow
           // only the package manager records that report a finished install.
@@ -688,8 +669,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           assetsDir = dir && normalizePath(dir).replace(/\/?$/, "/");
         }
         viteAssetsInclude = config.assetsInclude;
-        // Browser tests render pages by their server entries without hot reload.
-        linkDev = !!vitest || (hot && !config.environments.client.build.lib);
+        linkDev = hot && !config.environments.client.build.lib;
         if (!isBuild) {
           compilerOptions.linkAssets = linkDev
             ? linkAssetsRuntimeId
@@ -751,7 +731,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         }
       },
       configureServer(_server) {
-        vitest?.configureServer(_server);
         devServer = _server;
         clientDepsReady = undefined;
         if (installPaths) devServer.watcher.add(installPaths);
@@ -988,7 +967,7 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
         if (
           info ||
           (ssr &&
-            ((linkDev && !isTest) || serverManifest) &&
+            (linkDev || serverManifest) &&
             importer &&
             importer[0] !== "\0" &&
             normalizePath(importer) !== devEntryFile &&
@@ -1263,11 +1242,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             }
           }
 
-          if (vitest && !isSSR && !info) {
-            const { root } = this.environment.config;
-            code = tagTemplate(code, compiled.api, root, fileName);
-          }
-
           if (!isTest && devServer && compiled.api !== "tags") {
             code += `\nif (import.meta.hot) import.meta.hot.accept(() => {});`;
           }
@@ -1289,31 +1263,6 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             meta: { markoAPI: compiled.api },
           };
         },
-      },
-    },
-    {
-      // `@marko/vitest` renders in the `ssr` environment as a dev server would.
-      // Vitest sets that up for its own module runner, which inlines every
-      // package and can run CommonJS. Vite's runner does neither.
-      name: "marko-vite:vitest",
-      enforce: "pre",
-      apply: "serve",
-      configEnvironment: {
-        order: "post", // After other plugins, but before Vitest's own hook.
-        handler(name, { resolve }) {
-          if (!vitest || name !== "ssr") return;
-          ssrExternals = {
-            external: resolve?.external ?? [],
-            noExternal: resolve?.noExternal ?? [],
-          };
-          return {
-            resolve: { mainFields: ["module"], conditions: ["module"] },
-          };
-        },
-      },
-      configResolved(config) {
-        if (vitest)
-          Object.assign(config.environments.ssr.resolve, ssrExternals);
       },
     },
     {
@@ -1713,4 +1662,16 @@ function stripSourceRoot(input: CompileResult["map"]) {
     map.sourceRoot = undefined;
   }
   return map;
+}
+
+// Vitest 4 names its root plugin "vitest" and nests project plugins.
+function isVitestPlugin(plugin: vite.PluginOption): boolean {
+  if (Array.isArray(plugin)) return plugin.some(isVitestPlugin);
+  return (
+    !!plugin &&
+    "name" in plugin &&
+    (plugin.name === "vitest" ||
+      plugin.name === "vitest:config" ||
+      plugin.name === "vitest:project")
+  );
 }
