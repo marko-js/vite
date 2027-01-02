@@ -27,8 +27,8 @@ importers:
         specifier: ^1.0.1
         version: 1.0.1
       resolve-sync:
-        specifier: ^1.3.0
-        version: 1.3.0
+        specifier: ^2.0.0
+        version: 2.0.0
     devDependencies:
       '@changesets/changelog-github':
         specifier: ^1.0.1
@@ -2180,6 +2180,10 @@ packages:
 
   resolve-sync@1.3.0:
     resolution: {integrity: sha512-ya+kf0m+C4k12q4vo2D5hxob3nSFMkKJb8BZh7RU9KME3iLLcX0BCPnFt3neduTlZqUiJtsG1vThsKw9EE7z3w==}
+
+  resolve-sync@2.0.0:
+    resolution: {integrity: sha512-Yjz28y8Lg+OEvsTxOuktyTQxH+evgVMlxVFRlgoQgmmjmlOXcz+cFCHH4WbheftiPCdH8vO0DHQ5ihgltvbJMg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
 
   resolve.exports@2.0.4:
     resolution: {integrity: sha512-zepuGL0ulf+nt+XaFrlKeaiTJeyPFPLLY62+ncq1/VTHBdt3HsfXOH60priZ6tnXQozdGcDeIF5JVTanvIcYWQ==}
@@ -4597,6 +4601,10 @@ snapshots:
   resolve-from@5.0.0: {}
 
   resolve-sync@1.3.0:
+    dependencies:
+      resolve.exports: 2.0.4
+
+  resolve-sync@2.0.0:
     dependencies:
       resolve.exports: 2.0.4
 
