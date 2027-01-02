@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.1.3
+
+### Patch Changes
+
+- [#349](https://github.com/marko-js/vite/pull/349) [`61d9027`](https://github.com/marko-js/vite/commit/61d902731ec5e11a0a028dd0eefd89394d3af3ad) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Give each page the same asset names every time an unchanged app is built. Pages whose browser scripts are identical could swap file names, which changed their HTML.
+
 ## 7.1.2
 
 ### Patch Changes
