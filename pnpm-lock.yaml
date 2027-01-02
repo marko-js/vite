@@ -40,8 +40,8 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.15.0(supports-color@8.1.1))
       '@marko/compiler':
-        specifier: ^5.49.0
-        version: 5.49.0
+        specifier: ^5.49.1
+        version: 5.49.1
       '@marko/fixture-snapshots':
         specifier: ^2.2.1
         version: 2.2.1(@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.5))(marko@5.44.5)
@@ -578,8 +578,8 @@ packages:
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
 
-  '@marko/compiler@5.49.0':
-    resolution: {integrity: sha512-4KcRpFJx0yVEIpJRDx2G6lwCF1o2k1lEhXlP+kQnIMEzzP1qhB+gj0iJxERpkN90lhxm7rlz28U9HL+TqISqqw==}
+  '@marko/compiler@5.49.1':
+    resolution: {integrity: sha512-LmNhnt5MXjlXLcvYZZ5CDjk6jVcBxHNwi41YsGjzDhBEJnVT02AK+bNKpdzJlgBknBjja7EKU/KV2hGTryHQLQ==}
     engines: {node: '>=22.12.0'}
 
   '@marko/fixture-snapshots@2.2.1':
@@ -2178,9 +2178,6 @@ packages:
     resolution: {integrity: sha512-qYg9KP24dD5qka9J47d0aVky0N+b4fTU89LN9iDnjB5waksiC49rvMB0PrUJQGoTmH50XPiqOvAjDfaijGxYZw==}
     engines: {node: '>=8'}
 
-  resolve-sync@1.3.0:
-    resolution: {integrity: sha512-ya+kf0m+C4k12q4vo2D5hxob3nSFMkKJb8BZh7RU9KME3iLLcX0BCPnFt3neduTlZqUiJtsG1vThsKw9EE7z3w==}
-
   resolve-sync@2.0.0:
     resolution: {integrity: sha512-Yjz28y8Lg+OEvsTxOuktyTQxH+evgVMlxVFRlgoQgmmjmlOXcz+cFCHH4WbheftiPCdH8vO0DHQ5ihgltvbJMg==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -3049,13 +3046,13 @@ snapshots:
       tinyglobby: 0.2.17
       yaml: 2.9.1
 
-  '@marko/compiler@5.49.0':
+  '@marko/compiler@5.49.1':
     dependencies:
       htmljs-parser: 5.22.2
       jsesc: 3.1.0
       kleur: 4.1.5
       magic-string: 1.5.2
-      resolve-sync: 1.3.0
+      resolve-sync: 2.0.0
       resolve.exports: 2.0.4
 
   '@marko/fixture-snapshots@2.2.1(@marko/testing-library@7.0.0(jsdom@31.0.1)(marko@5.44.5))(marko@5.44.5)':
@@ -3069,7 +3066,7 @@ snapshots:
 
   '@marko/runtime-tags@6.7.0':
     dependencies:
-      '@marko/compiler': 5.49.0
+      '@marko/compiler': 5.49.1
       csstype: 3.2.4
       fastest-levenshtein: 1.0.16
       magic-string: 1.5.2
@@ -4278,7 +4275,7 @@ snapshots:
 
   marko@5.44.5:
     dependencies:
-      '@marko/compiler': 5.49.0
+      '@marko/compiler': 5.49.1
       '@marko/runtime-tags': 6.7.0
       app-module-path: 2.2.0
       argly: 1.2.0
@@ -4599,10 +4596,6 @@ snapshots:
   require-main-filename@2.0.0: {}
 
   resolve-from@5.0.0: {}
-
-  resolve-sync@1.3.0:
-    dependencies:
-      resolve.exports: 2.0.4
 
   resolve-sync@2.0.0:
     dependencies:
