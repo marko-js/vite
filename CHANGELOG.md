@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.1.2
+
+### Patch Changes
+
+- [#347](https://github.com/marko-js/vite/pull/347) [`74f5d71`](https://github.com/marko-js/vite/commit/74f5d7192044999be9db59c40133230fffcccef6) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Update `resolve-sync` to 2.0, which publishes only ES modules.
+
 ## 7.1.1
 
 ### Patch Changes
