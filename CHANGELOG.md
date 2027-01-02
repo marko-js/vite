@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.1.1
+
+### Patch Changes
+
+- [#345](https://github.com/marko-js/vite/pull/345) [`700b0c6`](https://github.com/marko-js/vite/commit/700b0c6baa2b65d8e057e5d1af9e01d8c1d87cd6) Thanks [@DylanPiercey](https://github.com/DylanPiercey)! - Write the same server output each time an unchanged app with several pages is built. The entries in its asset manifest were in whatever order the pages finished compiling.
+
 ## 7.1.0
 
 ### Minor Changes
