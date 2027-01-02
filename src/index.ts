@@ -1503,8 +1503,13 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
             }
           }
 
+          // Pages compile in parallel, so entries are recorded in any order.
           let manifestStr = `\n;var __MARKO_MANIFEST__=${JSON.stringify(
-            clientManifest,
+            Object.fromEntries(
+              Object.entries(clientManifest).sort(([a], [b]) =>
+                a < b ? -1 : 1,
+              ),
+            ),
           )};`;
           if (opts.patches) {
             // A function hoists, so the chunk can call it as it loads.

@@ -165,6 +165,64 @@ import { name } from "./shared.js"
     });
   }
 
+  it("writes the same manifest whichever page compiles first", async () => {
+    const { createBuilder } = await import("vite");
+    const root = fs.mkdtempSync(
+      fileURLToPath(new URL("./linked-", import.meta.url)),
+    );
+    const pages = ["a", "b", "c"];
+    try {
+      for (const page of pages) {
+        fs.writeFileSync(
+          path.join(root, `${page}.marko`),
+          "<let/n=0/><button onClick() { n++ }>${n}</button>",
+        );
+      }
+      fs.writeFileSync(
+        path.join(root, "index.js"),
+        pages
+          .map((page) => `export * as ${page} from "./${page}.marko";`)
+          .join("\n"),
+      );
+      const manifests = [];
+      for (const order of [pages, pages.toReversed()]) {
+        const builder = await createBuilder({
+          root,
+          configFile: false,
+          logLevel: "error",
+          plugins: [
+            {
+              name: "compile-order",
+              enforce: "pre",
+              async transform(_, id) {
+                const page = /(\w)\.server-entry\.marko$/.exec(id)?.[1];
+                if (page) {
+                  await new Promise((resolve) =>
+                    setTimeout(resolve, order.indexOf(page) * 100),
+                  );
+                }
+              },
+            },
+            marko(),
+          ],
+          environments: {
+            ssr: { build: { ssr: path.join(root, "index.js"), outDir: "ssr" } },
+          },
+        });
+        await builder.buildApp();
+        manifests.push(
+          /__MARKO_MANIFEST__=(.+);/.exec(
+            fs.readFileSync(path.join(root, "ssr/index.js"), "utf8"),
+          )![1],
+        );
+      }
+      assert.equal(Object.keys(JSON.parse(manifests[0])).length, 3);
+      assert.equal(manifests[1], manifests[0]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("explains what a `patches` build needs", async () => {
     const { build, createBuilder } = await import("vite");
     const root = fileURLToPath(
