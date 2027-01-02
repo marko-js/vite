@@ -54,7 +54,7 @@
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
     "@eslint/js": "^10.0.1",
-    "@marko/compiler": "^5.49.0",
+    "@marko/compiler": "^5.49.1",
     "@marko/fixture-snapshots": "^2.2.1",
     "@marko/testing-library": "^7.0.0",
     "@types/babel__core": "^7.20.5",
