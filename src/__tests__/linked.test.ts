@@ -172,16 +172,23 @@ import { name } from "./shared.js"
     );
     const pages = ["a", "b", "c"];
     try {
+      // Their scripts have the same name and code, so only order tells them apart.
+      fs.mkdirSync(path.join(root, "tags"));
+      fs.writeFileSync(
+        path.join(root, "tags/counter.marko"),
+        "<let/n=0/><button onClick() { n++ }>${n}</button>",
+      );
       for (const page of pages) {
+        fs.mkdirSync(path.join(root, page));
         fs.writeFileSync(
-          path.join(root, `${page}.marko`),
-          "<let/n=0/><button onClick() { n++ }>${n}</button>",
+          path.join(root, page, "page.marko"),
+          "<!doctype html><html><body><counter/></body></html>",
         );
       }
       fs.writeFileSync(
         path.join(root, "index.js"),
         pages
-          .map((page) => `export * as ${page} from "./${page}.marko";`)
+          .map((page) => `export * as ${page} from "./${page}/page.marko";`)
           .join("\n"),
       );
       const manifests = [];
@@ -195,7 +202,7 @@ import { name } from "./shared.js"
               name: "compile-order",
               enforce: "pre",
               async transform(_, id) {
-                const page = /(\w)\.server-entry\.marko$/.exec(id)?.[1];
+                const page = /(\w)\/page\.server-entry\.marko$/.exec(id)?.[1];
                 if (page) {
                   await new Promise((resolve) =>
                     setTimeout(resolve, order.indexOf(page) * 100),

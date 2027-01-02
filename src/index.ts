@@ -896,17 +896,19 @@ export default function markoPlugin(opts: Options = {}): vite.Plugin[] {
           htmlInputs.set(file + htmlExt, generateInputDoc(file));
         }
         if (!htmlInputs.size) return;
+        // Pages finish compiling in any order, and file names depend on this one.
+        const htmlIds = [...htmlInputs.keys()].sort();
         const { input } = inputOptions;
         if (!input || input === noClientAssetsRuntimeId) {
-          inputOptions.input = [...htmlInputs.keys()];
+          inputOptions.input = htmlIds;
         } else if (typeof input === "string") {
-          inputOptions.input = [input, ...htmlInputs.keys()];
+          inputOptions.input = [input, ...htmlIds];
         } else if (Array.isArray(input)) {
-          inputOptions.input = [...input, ...htmlInputs.keys()];
+          inputOptions.input = [...input, ...htmlIds];
         } else {
           const entries = { ...input };
           let index = 0;
-          for (const id of htmlInputs.keys()) {
+          for (const id of htmlIds) {
             const name = path.basename(id, htmlExt);
             let key = name;
             while (key in entries) key = name + "-" + ++index;
